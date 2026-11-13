@@ -2156,6 +2156,11 @@ fn pane_shell_command_builder_for_target(
     }
 
     let mut cmd = CommandBuilder::new(&shell);
+    if target == ShellLaunchTarget::Windows {
+        // SSH may leave SHELL pointing at its transport shell (including an
+        // MSIX alias). Pane children must see the shell selected for this pane.
+        cmd.env("SHELL", &shell);
+    }
     if shell_mode_uses_login_shell(shell_config.mode, target) {
         cmd.args(windows_login_shell_args(&shell));
     }
@@ -4486,8 +4491,9 @@ mod tests {
     }
 
     #[test]
-    fn pane_launch_env_allows_explicit_session_identity() {
+    fn pane_launch_env_allows_explicit_overrides() {
         let extra = vec![
+            ("SHELL".into(), "explicit-shell".into()),
             ("CLAUDE_CODE_CHILD_SESSION".into(), "1".into()),
             ("CLAUDE_CODE_SESSION_ID".into(), "intentional-child".into()),
             ("CLAUDE_CODE_MESSAGING_TOKEN".into(), "fake-token".into()),
@@ -4926,6 +4932,37 @@ mod tests {
     }
 
     #[test]
+    fn windows_shell_builder_exports_selected_shell() {
+        for mode in [
+            crate::config::ShellModeConfig::Auto,
+            crate::config::ShellModeConfig::Login,
+            crate::config::ShellModeConfig::NonLogin,
+        ] {
+            for (configured, expected) in [
+                ("nu", "nu.exe"),
+                ("nu.exe", "nu.exe"),
+                (
+                    r"C:\Program Files\nu\bin\nu.exe",
+                    r"C:\Program Files\nu\bin\nu.exe",
+                ),
+                ("pwsh.exe", "pwsh.exe"),
+                ("cmd.exe", "cmd.exe"),
+            ] {
+                let cmd = pane_shell_command_builder_for_target(
+                    PaneShellConfig::new(configured, mode),
+                    ShellLaunchTarget::Windows,
+                )
+                .unwrap();
+                assert!(
+                    cmd.iter_extra_env_as_str()
+                        .any(|entry| entry == ("SHELL", expected)),
+                    "must override inherited SHELL for {configured:?} in {mode:?} mode"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn windows_login_shell_builder_launches_configured_shell_with_login_flag() {
         let cmd = pane_shell_command_builder_for_target(
             PaneShellConfig::new("bash.exe", crate::config::ShellModeConfig::Login),
@@ -5050,6 +5087,7 @@ mod tests {
         .unwrap();
         assert!(!cmd.is_default_prog());
         assert_eq!(cmd.get_argv(), &[std::ffi::OsString::from("/bin/sh")]);
+        assert!(!cmd.iter_extra_env_as_str().any(|(key, _)| key == "SHELL"));
     }
 
     #[test]
