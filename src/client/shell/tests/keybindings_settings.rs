@@ -631,6 +631,64 @@ new_tab = "prefix+n"
 }
 
 #[test]
+fn remote_server_shortcuts_dispatch_endpoint_ids_while_local_mode_excludes_commands() {
+    let local: Config = toml::from_str(
+        "[keys]\nprefix = 'ctrl+a'\n[[keys.command]]\nkey = 'prefix+u'\ncommand = 'client-only-command'",
+    )
+    .unwrap();
+    let endpoint: Config = toml::from_str("[keys]\nprefix = 'ctrl+a'").unwrap();
+    for source in [
+        ClientShellKeybindingSource::Endpoint,
+        ClientShellKeybindingSource::RemoteLocal,
+    ] {
+        let mut state = ClientShellState::new(
+            ClientShellConfig::from_config(&local).with_keybinding_source(source),
+        );
+        let mut projection = snapshot();
+        projection.server_keybindings_toml = endpoint.local_keybindings_profile_toml().ok();
+        for key in ['u', 'i'] {
+            projection
+                .commands
+                .push(crate::protocol::ClientShellCommand {
+                    command_id: format!("cmd_endpoint_{key}"),
+                    binding_label: format!("prefix+{key}"),
+                    binding_labels: vec![format!("prefix+{key}")],
+                    action: crate::protocol::ClientShellCommandAction::Shell,
+                    description: None,
+                });
+        }
+        state.set_snapshot(Box::new(projection));
+        for key in [b'u', b'i'] {
+            assert!(state.handle_input_bytes(&[0x01]).actions.is_empty());
+            let outcome = state.handle_input_bytes(&[key]);
+            assert!(outcome.requests.is_empty(), "must not inject pane input");
+            if source == ClientShellKeybindingSource::RemoteLocal {
+                assert!(outcome.actions.is_empty());
+                continue;
+            }
+            let [ClientShellAction::Endpoint {
+                boot_id, request, ..
+            }] = &outcome.actions[..]
+            else {
+                panic!("expected one endpoint command: {:?}", outcome.actions);
+            };
+            assert_eq!(boot_id, "boot-1");
+            let crate::api::schema::Method::CommandInvoke(params) = &request.method else {
+                panic!("expected command.invoke");
+            };
+            assert_eq!(
+                params.command_id,
+                format!("cmd_endpoint_{}", char::from(key))
+            );
+            assert_eq!(params.pane_id.as_deref(), Some("pane_1"));
+            assert!(!serde_json::to_string(request)
+                .unwrap()
+                .contains("client-only-command"));
+        }
+    }
+}
+
+#[test]
 fn custom_binding_invokes_only_the_endpoint_manifest_id() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     let binding = crate::config::CustomCommandKeybind {

@@ -17,7 +17,7 @@ pub(super) fn command() -> Command {
         .arg(
             option("remote-keybindings", "MODE")
                 .value_parser(["local", "server"])
-                .help("Choose local or server keybindings for remote attach"),
+                .help("Choose local or server keybindings for remote attach (default: server)"),
         )
         .arg(flag("handoff").help("Opt into live handoff for update or remote attach"))
         .arg(flag("default-config").help("Print default configuration and exit"))

@@ -765,7 +765,7 @@ fn main() -> io::Result<()> {
         println!("  --yes, -y           Approve unattended remote installation or restart");
         println!("  --json              Print remote provision result as JSON");
         println!("  --remote-keybindings <local|server>");
-        println!("                      Keybindings for --remote app attach (default: local)");
+        println!("                      Keybindings for --remote app attach (default: server)");
         println!("  --handoff           Opt into live handoff for update or remote attach");
         println!("  --default-config    Print default configuration and exit");
         println!("  --skill             Print the agent skill file and exit");

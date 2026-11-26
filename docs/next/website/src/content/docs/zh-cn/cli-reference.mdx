@@ -11,9 +11,9 @@ Herdr 的 CLI 通过与集成和智能体相同的本地 socket API 与运行中
 
 ```bash
 herdr                         # 启动或连接默认会话
-herdr --remote workbox        # 通过 SSH 连接,使用本地按键绑定
+herdr --remote workbox        # 通过 SSH 连接，使用服务器按键绑定
 herdr --remote workbox --provision --yes --json
-herdr --remote workbox --remote-keybindings server
+herdr --remote workbox --remote-keybindings local
 herdr --remote workbox --handoff
 herdr --default-config        # 打印默认配置
 herdr update                  # 下载并安装当前发行版的最新版本
@@ -25,7 +25,7 @@ herdr --version               # 打印版本
 可选的启动和更新设置：
 
 - 需要命名会话而非默认会话时，添加 `--session <name>`。
-- 远程连接要使用服务器按键绑定而非本地绑定时，添加 `--remote-keybindings server`。
+- 远程连接默认使用服务器按键绑定和自定义命令。要改用不含自定义命令的本地绑定，请添加 `--remote-keybindings local`。
 - 实验性实时交接需要在 `herdr --remote` 或 `herdr update` 中明确添加 `--handoff`，不是正常设置或连接流程；参见[更新](/zh-cn/docs/install/)。
 
 状态命令:

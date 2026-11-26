@@ -11,9 +11,9 @@ Herdr の CLI は、インテグレーションやエージェントが使うの
 
 ```bash
 herdr                         # デフォルトセッションを起動またはアタッチ
-herdr --remote workbox        # SSH 越しにアタッチ (ローカルのキーバインドを使用)
+herdr --remote workbox        # SSH 越しにアタッチ (サーバーのキーバインドを使用)
 herdr --remote workbox --provision --yes --json
-herdr --remote workbox --remote-keybindings server
+herdr --remote workbox --remote-keybindings local
 herdr --remote workbox --handoff
 herdr --default-config        # デフォルト設定を表示
 herdr update                  # ディストリビューションの最新リリースをダウンロードしてインストール
@@ -25,7 +25,7 @@ herdr --version               # バージョンを表示
 起動と更新の任意オプション:
 
 - デフォルトではなく名前付きセッションを使う場合は `--session <name>` を追加します。
-- リモート接続でサーバーのキーバインドを使う場合は `--remote-keybindings server` を追加します。
+- リモート接続はサーバーのキーバインドとカスタムコマンドを使います。カスタムコマンドを含まないローカルのキーバインドを使う場合は `--remote-keybindings local` を追加します。
 - 実験的なライブハンドオフには、`herdr --remote` または `herdr update` で明示的な `--handoff` が必要です。通常のセットアップや接続には使いません。[更新](/ja/docs/install/)を参照してください。
 
 ステータスコマンド:

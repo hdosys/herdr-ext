@@ -3964,7 +3964,7 @@ fn reattach_command(
     let program = crate::platform::remote_reattach_program(program);
     let target = crate::platform::remote_reattach_argument(target);
     let mut command = format!("{program} --remote {target}");
-    if keybindings != RemoteKeybindings::Local {
+    if keybindings != RemoteKeybindings::Server {
         command.push_str(" --remote-keybindings ");
         command.push_str(keybindings.as_str());
     }
@@ -5702,7 +5702,7 @@ mod tests {
         assert_eq!(cleaned, vec!["herdr", "--help"]);
         let remote = remote.unwrap();
         assert_eq!(remote.target, "dev");
-        assert_eq!(remote.keybindings, RemoteKeybindings::Local);
+        assert_eq!(remote.keybindings, RemoteKeybindings::Server);
     }
 
     #[test]
@@ -5720,7 +5720,7 @@ mod tests {
         assert_eq!(cleaned, vec!["herdr"]);
         let remote = remote.unwrap();
         assert_eq!(remote.target, "user@host");
-        assert_eq!(remote.keybindings, RemoteKeybindings::Local);
+        assert_eq!(remote.keybindings, RemoteKeybindings::Server);
     }
 
     #[test]
@@ -5739,16 +5739,16 @@ mod tests {
     }
 
     #[test]
-    fn extract_remote_args_accepts_remote_keybindings_space_form() {
+    fn extract_remote_args_accepts_explicit_local_override() {
         let args = vec![
             "herdr".into(),
             "--remote=dev".into(),
             "--remote-keybindings".into(),
-            "server".into(),
+            "local".into(),
         ];
         let (cleaned, remote) = extract_remote_args(&args).unwrap();
         assert_eq!(cleaned, vec!["herdr"]);
-        assert_eq!(remote.unwrap().keybindings, RemoteKeybindings::Server);
+        assert_eq!(remote.unwrap().keybindings, RemoteKeybindings::Local);
     }
 
     #[test]
@@ -6036,7 +6036,7 @@ mod tests {
                 RemoteKeybindings::Local,
                 false,
             ),
-            "target/release/herdr --remote user@host --session work"
+            "target/release/herdr --remote user@host --remote-keybindings local --session work"
         );
         assert_eq!(
             reattach_command(
@@ -6046,7 +6046,7 @@ mod tests {
                 RemoteKeybindings::Local,
                 false,
             ),
-            "herdr --remote 'host name'"
+            "herdr --remote 'host name' --remote-keybindings local"
         );
         assert_eq!(
             reattach_command(
@@ -6056,7 +6056,7 @@ mod tests {
                 RemoteKeybindings::Server,
                 false,
             ),
-            "herdr --remote host --remote-keybindings server"
+            "herdr --remote host"
         );
         assert_eq!(
             reattach_command(
@@ -6066,7 +6066,7 @@ mod tests {
                 RemoteKeybindings::Local,
                 true,
             ),
-            "herdr --remote host --handoff"
+            "herdr --remote host --remote-keybindings local --handoff"
         );
     }
 
@@ -6083,7 +6083,7 @@ mod tests {
                 false,
             ),
             format!(
-                "& '{}' --remote 'host''name' --session 'work''name'",
+                "& '{}' --remote 'host''name' --remote-keybindings local --session 'work''name'",
                 executable.display().to_string().replace('\'', "''")
             )
         );

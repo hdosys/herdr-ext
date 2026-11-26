@@ -50,7 +50,7 @@ pub(crate) fn extract_remote_args(
     }
 
     let mut remote_target = None;
-    let mut keybindings = RemoteKeybindings::Local;
+    let mut keybindings = RemoteKeybindings::Server;
     let mut keybindings_seen = false;
     let mut live_handoff = false;
     let mut provision = false;

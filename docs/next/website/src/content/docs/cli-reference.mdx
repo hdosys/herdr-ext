@@ -11,9 +11,9 @@ Most commands print JSON responses for deterministic automation in scripts.
 
 ```bash
 herdr                         # launch or attach to the default session
-herdr --remote workbox        # attach through SSH, using local keybindings
+herdr --remote workbox        # attach through SSH, using server keybindings
 herdr --remote workbox --provision --yes --json
-herdr --remote workbox --remote-keybindings server
+herdr --remote workbox --remote-keybindings local
 herdr --remote workbox --handoff
 herdr --default-config        # print default config
 herdr update                  # download and install the latest distribution release
@@ -25,7 +25,7 @@ herdr --version               # print version
 Optional launch and update settings:
 
 - Add `--session <name>` to use a named session instead of the default.
-- Add `--remote-keybindings server` to remote attach to use server keybindings instead of local ones.
+- Remote attach uses server keybindings and custom commands by default. Add `--remote-keybindings local` to use client-local bindings without custom commands instead.
 - Experimental live handoff requires explicit `--handoff` on `herdr --remote` or `herdr update`. It is not the normal setup or connection path; see [Updates](/docs/install/#update).
 
 Status commands:
