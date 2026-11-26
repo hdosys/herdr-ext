@@ -311,8 +311,14 @@ tests remain the detailed implementation truth.
   Commands transfer unchanged and execute only when invoked on the target;
   referenced programs, scripts and credentials must already be available there.
   The transfer neither rewrites paths nor copies referenced files or credential
-  stores. Do not embed credentials in transferable commands. This policy does not
-  change the local keybinding profile used by ordinary remote attachment.
+  stores. Do not embed credentials in transferable commands.
+- The development candidate defaults bare `herdr --remote <target>` to the
+  endpoint's keybinding profile, including its custom commands. Explicit
+  `--remote-keybindings local` retains client-local bindings without custom
+  commands. The client sends only endpoint command IDs for server-side resolution,
+  never client-local command text for remote execution. Reattach hints preserve
+  the selected profile and session. Ordinary attachment still never copies config,
+  provisions a runtime, or restarts a server without the existing approval gates.
 - An expected missing Windows probe command on a Unix target is platform-detection
   data, not a user-visible error. Actual SSH authentication/connection diagnostics
   and failed Windows probes remain visible.

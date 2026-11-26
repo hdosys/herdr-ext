@@ -120,7 +120,7 @@ The managed install lives under `%LOCALAPPDATA%\Programs\Herdr`, registers **Her
 winget install --id hdosys.herdr-win --exact --source winget
 ```
 
-The package ID remains `hdosys.herdr-win`. WinGet receives new versions after Microsoft accepts the manifest into its catalog, so it can lag behind GitHub releases. The catalog currently offers **2026.10.03.3**. Use direct setup for **2026.10.29.1** until the new version is available through WinGet.
+The package ID remains `hdosys.herdr-win`. Check the available version with `winget show --id hdosys.herdr-win --exact --source winget`. New versions appear after Microsoft accepts their manifests into the catalog, so WinGet can lag behind GitHub releases. Use direct setup if the latest release is not yet available in the catalog.
 
 ### Windows portable
 
@@ -168,7 +168,9 @@ herdr --remote workbox --provision --yes --json
 
 The Windows SSH user's OpenSSH default shell must be `cmd.exe` or PowerShell 7 (`pwsh.exe`), and persistent server launch requires exactly one active desktop session owned by that user. The first probe is reused for the complete decision, the portable payload transfers once, and visible progress reports every real preparation, validation, stop, activation, verification, and opening phase. Provisioning validates the complete payload before stopping or replacing a server and verifies the exact binary, version, and protocol afterward.
 
-Explicit provisioning also transfers your existing client configuration to Windows or Unix targets, without a separate per-host file. Machine-local shell and directory paths, free-form agent arguments, sound paths, and onboarding state stay on the target. Other settings come from the client, including the status-bar entry list, its commands, and its separator. The development candidate additionally transfers custom keyboard commands (`keys.command`) unchanged; both endpoints need that candidate. Referenced scripts and programs must already be available on the target, and transferable commands must not contain credentials. No paths are rewritten or referenced files copied. The result is validated before writing. Ordinary attachment does not synchronize configuration or change its local keybinding-profile policy. See the [configuration policy](https://github.com/hdosys/herdr-ext/blob/master/PRODUCT.md).
+Explicit provisioning also transfers your existing client configuration to Windows or Unix targets, without a separate per-host file. Machine-local shell and directory paths, free-form agent arguments, sound paths, and onboarding state stay on the target. Other settings come from the client, including the status-bar entry list, its commands, and its separator. The development candidate additionally transfers custom keyboard commands (`keys.command`) unchanged; both endpoints need that candidate. Referenced scripts and programs must already be available on the target, and transferable commands must not contain credentials. No paths are rewritten or referenced files copied. The result is validated before writing. Ordinary attachment does not synchronize configuration. See the [configuration policy](https://github.com/hdosys/herdr-ext/blob/master/PRODUCT.md).
+
+The unpublished development candidate uses the server's keybindings and custom commands for bare `herdr --remote workbox`. Use `--remote-keybindings local` only when you want client-local bindings without custom commands. Commands are resolved on the endpoint; client-local command text is never sent for remote execution. Reattach hints retain the chosen profile and session.
 
 ### Fork-specific options
 
