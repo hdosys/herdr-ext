@@ -116,14 +116,10 @@ fn restart(agent: &Value, exit_requested: &mut bool) -> Result<Value, String> {
     if args.iter().any(|arg| arg.chars().any(char::is_control)) {
         return Err("unsafe launch arguments".into());
     }
-    // The existing Windows shell renderer cannot round-trip these characters
-    // in every supported shell (notably cmd's caret/quote and expansion rules).
-    // Refuse before exit rather than restart with changed options or a changed cwd.
+    // Environment and delayed expansion depend on the existing Windows shell.
+    // Refuse before exit rather than restart with expanded options or cwd.
     #[cfg(windows)]
-    if args
-        .iter()
-        .any(|arg| arg.contains(['%', '!', '^', '&', '|', '<', '>', '(', ')', '"']))
-    {
+    if args.iter().any(|arg| arg.contains(['%', '!'])) {
         return Err(
             "Windows restart arguments contain unsupported shell metacharacters; restart manually"
                 .into(),

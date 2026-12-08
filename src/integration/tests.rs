@@ -2454,6 +2454,29 @@ fn install_droid_errors_when_config_dir_missing() {
 }
 
 #[test]
+fn opencode_installation_follows_explicit_directory_before_xdg() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let xdg = base.join("xdg");
+    let explicit = base.join("explicit");
+    std::env::set_var("XDG_CONFIG_HOME", &xdg);
+    assert_eq!(super::env::opencode_dir().unwrap(), xdg.join("opencode"));
+    std::env::set_var("OPENCODE_CONFIG_DIR", &explicit);
+    let installed = install_opencode().unwrap();
+    assert_eq!(
+        installed.plugin_path.parent().unwrap().parent().unwrap(),
+        explicit
+    );
+    assert!(!xdg.exists());
+    assert_eq!(
+        fs::read_to_string(installed.plugin_path).unwrap(),
+        OPENCODE_PLUGIN_ASSET
+    );
+    uninstall_opencode().unwrap();
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
 fn install_opencode_writes_server_and_tui_plugins() {
     let _lock = integration_env_lock();
     let base = unique_base();

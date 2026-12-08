@@ -670,28 +670,17 @@ fn quote_nushell_arg(value: &str) -> String {
 
 fn quote_cmd_arg(value: &str) -> String {
     let mut encoded = String::new();
-    let mut chunk = String::new();
-    let flush_chunk = |encoded: &mut String, chunk: &mut String| {
-        if !chunk.is_empty() {
-            encoded.push_str(&quote_windows_command_line_arg(chunk));
-            chunk.clear();
-        }
-    };
-    for ch in value.chars() {
-        if matches!(ch, '%' | '!' | '&' | '|' | '<' | '>' | '^' | '(' | ')') {
-            flush_chunk(&mut encoded, &mut chunk);
+    // Keep CRT quoting intact, then protect the complete token from cmd parsing.
+    for ch in quote_windows_command_line_arg(value).chars() {
+        if matches!(
+            ch,
+            ' ' | '\t' | '"' | '%' | '!' | '&' | '|' | '<' | '>' | '^' | '(' | ')'
+        ) {
             encoded.push('^');
-            encoded.push(ch);
-        } else {
-            chunk.push(ch);
         }
+        encoded.push(ch);
     }
-    flush_chunk(&mut encoded, &mut chunk);
-    if encoded.is_empty() {
-        "\"\"".to_string()
-    } else {
-        encoded
-    }
+    encoded
 }
 
 pub(crate) fn quote_powershell_arg(value: &str) -> String {
@@ -858,7 +847,7 @@ mod interactive_shell_command_tests {
         );
         assert_eq!(
             interactive_shell_command(&argv, "cmd.exe").as_deref(),
-            Some("agent-cli \"\" \"two words\" a'b $HOME semi;colon @options")
+            Some("agent-cli ^\"^\" ^\"two^ words^\" a'b $HOME semi;colon @options")
         );
         assert_eq!(interactive_shell_command(&argv, "unknown"), None);
     }

@@ -4643,7 +4643,10 @@ mod tests {
             "!PATH!".into(),
         ];
         let command = interactive_shell_command(&argv, "cmd.exe").unwrap();
-        assert_eq!(command, r#"pi "" "two words" 100^% ^%PATH^% a^&b ^!PATH^!"#);
+        assert_eq!(
+            command,
+            r#"pi ^"^" ^"two^ words^" 100^% ^%PATH^% a^&b ^!PATH^!"#
+        );
     }
 
     #[test]

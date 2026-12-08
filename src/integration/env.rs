@@ -124,6 +124,14 @@ pub(crate) fn expand_tilde_path(path: PathBuf) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn opencode_dir() -> io::Result<PathBuf> {
+    if let Some(directory) =
+        std::env::var_os("OPENCODE_CONFIG_DIR").filter(|value| !value.is_empty())
+    {
+        return Ok(PathBuf::from(directory));
+    }
+    if let Some(directory) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(directory).join("opencode"));
+    }
     Ok(home_dir()?.join(".config/opencode"))
 }
 
@@ -226,6 +234,7 @@ pub(crate) fn home_dir() -> io::Result<PathBuf> {
 #[cfg(test)]
 pub(crate) struct IntegrationEnvLock {
     _guard: MutexGuard<'static, ()>,
+    opencode_paths: [(&'static str, Option<std::ffi::OsString>); 2],
     #[cfg(windows)]
     appdata: Option<std::ffi::OsString>,
 }
@@ -233,6 +242,13 @@ pub(crate) struct IntegrationEnvLock {
 #[cfg(test)]
 impl Drop for IntegrationEnvLock {
     fn drop(&mut self) {
+        for (name, value) in &self.opencode_paths {
+            if let Some(value) = value {
+                std::env::set_var(name, value);
+            } else {
+                std::env::remove_var(name);
+            }
+        }
         #[cfg(windows)]
         if let Some(appdata) = self.appdata.take() {
             std::env::set_var("APPDATA", appdata);
@@ -246,8 +262,14 @@ impl Drop for IntegrationEnvLock {
 pub(crate) fn integration_env_lock() -> IntegrationEnvLock {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     let guard = LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
+    let opencode_paths = ["OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME"].map(|name| {
+        let value = std::env::var_os(name);
+        std::env::remove_var(name);
+        (name, value)
+    });
     IntegrationEnvLock {
         _guard: guard,
+        opencode_paths,
         #[cfg(windows)]
         appdata: std::env::var_os("APPDATA"),
     }
