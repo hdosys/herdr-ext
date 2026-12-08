@@ -361,9 +361,9 @@ the effective working directory and supported launch options. Consumed `--prompt
 `--continue`, `--session` and `--fork` actions are replaced with the exact session
 selection, never replayed. Unknown launch syntax, attached child clients and missing
 integration are refused.
-On Windows, paths or retained option values containing `% ! ^ & | < > ( ) "` are
-also refused before exit because the existing shell renderer cannot reliably
-round-trip those characters. Ordinary spaces are supported.
+On Windows, paths or retained option values containing `%` or `!` are refused
+before exit because environment and delayed expansion depend on the existing
+shell. Spaces, parentheses and quoted option values retain their spelling.
 
 Herdr sends no continuation prompt; restoring a conversation
 does not itself instruct the model to continue unfinished work. Independently installed
@@ -418,8 +418,8 @@ not PowerShell variable syntax. For workspace-only scope replace `--all` with
 Run `herdr config check`, then `herdr server reload-config --json` against the
 intended local session. Require an applied result, not partial or failed. This
 activates shortcut changes without restarting Herdr. The command and integration
-require local build `2026.12.08.2129Z` (development commit
-`4a1fa618f0469bdc9f6150131089f62034d19cbc`) or a descendant containing this feature,
+require local build `2026.12.08.2246Z` (development commit
+`2aceec0fa027ca704073702d7fd69f1e3e1f11aa`) or a descendant containing this feature,
 not the existing published release. Activating
 that binary and initially loading its integration into old OpenCode processes are
 separate user-controlled steps; a config reload does not replace running binaries
@@ -430,11 +430,13 @@ For initial activation, install the candidate only when ready to change the host
 If setup stages it while Herdr is running, finish work and exit old Herdr sessions
 normally before starting the new runtime. Verify both `herdr --version` and
 `herdr status server`. Then inspect `herdr integration status`: the OpenCode
-installer destination is `.config/opencode` under the first nonempty `HOME`,
-`USERPROFILE`, or combined `HOMEDRIVE`/`HOMEPATH`, independently of the Herdr config
-path above. Only if that is the intended OpenCode configuration directory, run
+installer destination is the nonempty `OPENCODE_CONFIG_DIR`, otherwise
+`XDG_CONFIG_HOME/opencode`, otherwise `.config/opencode` under the first nonempty
+`HOME`, `USERPROFILE`, or combined `HOMEDRIVE`/`HOMEPATH`. This is independent of
+`HERDR_CONFIG_PATH`. The destination must already exist. Only if it is the intended
+OpenCode configuration directory, run
 `herdr integration install opencode` with the new binary and require integration
-version 30. Runtime config-directory overrides do not redirect this installation.
+version 30. Status, installation and removal use that same directory resolver.
 Load the integration in newly started OpenCode processes; pre-feature processes
 need a first user-controlled exit/resume with their original launch options.
 Subsequent workflow/configuration refreshes can use the shortcut.

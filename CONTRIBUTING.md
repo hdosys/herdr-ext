@@ -261,6 +261,15 @@ python scripts/local_windows_installer.py candidate `
   --source-worktree <development-worktree>
 ```
 
+Before a fresh payload compile, Candidate checks the installed Rust toolchain,
+source-compatible Zig line and the selected
+Zig/MSVC C++ header pairing before Cargo compilation. The tiny header probe uses
+the same `LIBGHOSTTY_VT_WINDOWS_LIBC` override as the native build and requests all
+available jobs; its one source unit cannot use further compiler parallelism.
+An incompatible pair stops with its actual compiler diagnostic, without suppression,
+automatic tool installation or cache removal. Existing source-matched bundle reuse
+does not repeat this compilation prerequisite.
+
 The fresh path validates the completed input bundle once before publishing it,
 then passes that exact bundle directly to the source packager. Do not revalidate
 the original stage before copying it or reopen the just-prepared bundle through
@@ -297,6 +306,13 @@ inputs. Do not repeat `validate_bundle`, stage checks, or raw runtime version ca
 afterward. Add only distinct evidence, such as the finished setup's PE version
 fields or a changed installed effect. Runtime queries must use the existing
 clean-runtime-environment path, not inherit a remote sidecar lease context.
+
+OpenCode integration runtime probes use explicit test-only plugin references, or
+an existing isolated directory selected by `OPENCODE_CONFIG_DIR` (then
+`XDG_CONFIG_HOME/opencode`). Confirm the printed installation destination before
+testing installed effects. `HERDR_CONFIG_PATH` isolates Herdr configuration only;
+it does not select the OpenCode installation directory. Preserve hashes of any
+live-profile managed files when a fixture verifies that they remain untouched.
 
 After the handoff, run the selected Rust behavior check once through the shared
 Candidate target. Reuse passing evidence while source, inputs, and environment are

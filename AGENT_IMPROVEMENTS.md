@@ -20,26 +20,34 @@ configuration repository.
 
 ## Proposals
 
-- **Status: proposed. Validate the complete native toolchain before a cold build.**
+- **Status: done. Validate the complete native toolchain before a cold build.**
   Restart-feature delivery encountered absent source files, an absent pinned Rust
   toolchain, an empty Zig package cache and MSVC 14.52 headers requiring a newer
   Clang than the source-compatible Zig 0.16 supplies. A side-by-side compatible
   MSVC toolset resolved the demonstrated compiler mismatch without suppressions.
-  Extend the existing Candidate preflight to diagnose the compiler/header pairing
-  alongside its current source, memory and disk checks. Reuse provisioned compatible
-  tools rather than rediscovering them during each rebuild. First cold successful
+  The existing Candidate preflight now diagnoses the compiler/header pairing
+  alongside its current source, memory and disk checks. The source Zig requirement
+  reader is shared with release resolution. First cold successful
   Candidate took 309 seconds; later warm builds took 159 to 211 seconds. Exact
   request-to-artifact timing was not retained. Owners: the existing Candidate runner
   and source build prerequisite guidance, not a second installer pipeline.
 
-- **Status: proposed. Prove integration-install destination before native fixtures.**
-  `integration install opencode` resolves the user's home `.config/opencode`, not
-  the test's `HERDR_CONFIG_PATH`, `XDG_CONFIG_HOME` or `OPENCODE_CONFIG_DIR`. An
+  Verification: the real preflight rejected MSVC 14.52 with the STL1000 Clang-version
+  diagnostic and accepted the selected compatible headers. Thirty runner checks and
+  the existing Zig-selection check passed; canonical Candidate completed with the
+  new prerequisite. No package pin, compatibility fallback or cache deletion was added.
+
+- **Status: done. Prove integration-install destination before native fixtures.**
+  `integration install opencode` previously resolved the user's home `.config/opencode`,
+  ignoring the test's `HERDR_CONFIG_PATH`, `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR`. An
   isolated restart fixture therefore replaced managed live-profile integration
   copies unexpectedly. Use explicit test-only server/TUI plugin file references
   for runtime probes; reserve installation tests for a proven isolated home.
-  Add this destination distinction to the existing native probe guidance. Expected
-  benefit: prevent profile mutation and avoid repeated cold plugin installation.
+  The shared destination resolver now honors OpenCode's explicit directory and XDG
+  configuration root, and the existing native probe guidance states the distinction.
+  Real installation/removal proved override precedence and preserved the live-profile
+  file hashes; the focused Rust check passed. The earlier unapproved restoration is
+  separate from this verified prevention and is not claimed complete.
   Owners: `CONTRIBUTING.md` and the existing integration test fixtures.
 
 - **Status: done. Validate replay whitespace using the source tree's attributes.**
