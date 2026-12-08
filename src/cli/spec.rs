@@ -314,6 +314,15 @@ fn agent_command() -> Command {
     Command::new("agent")
         .about("Control and inspect agent panes")
         .subcommand(Command::new("list").about("List agents"))
+        .subcommand(
+            Command::new("restart-opencode")
+                .about("Restart idle local OpenCode roots and reopen their exact conversations without prompt replay")
+                .arg(Arg::new("target").value_name("TARGET"))
+                .arg(option("workspace", "ID"))
+                .arg(flag("all").help("All OpenCode instances in this local Herdr session, not other sessions or machines"))
+                .arg(flag("pause").help("Keep popup results visible until Enter"))
+                .group(ArgGroup::new("scope").args(["target", "workspace", "all"]).required(true)),
+        )
         .subcommand(id_command("get", "target", "Show an agent"))
         .subcommand(
             Command::new("read")

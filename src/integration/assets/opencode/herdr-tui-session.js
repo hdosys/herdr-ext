@@ -1,9 +1,11 @@
 // installed by herdr
 // managed by herdr; reinstalling or updating the integration overwrites this file.
 // HERDR_INTEGRATION_ID=opencode-tui
-// HERDR_INTEGRATION_VERSION=29
+// HERDR_INTEGRATION_VERSION=30
 
 import net from "node:net";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 const SOURCE = "herdr:opencode";
 const AGENT = "opencode";
@@ -11,6 +13,132 @@ const ROUTE_POLL_INTERVAL_MS = 100;
 const SELECTION_RETRY_DELAYS_MS = [100, 400, 1_000];
 const SUBAGENT_SESSION_ENV = "HERDR_OPENCODE_SUBAGENT_SESSION_ID";
 const MAX_RESPONSE_CHARACTERS = 64 * 1024;
+
+// Reuse the current invocation, but never replay consumed startup actions.
+// Unknown CLI grammar is refused instead of guessing at option/value boundaries.
+export function restartArguments(args, cwd, sessionID) {
+  const values = new Set(["--model", "-m", "--agent", "--port", "--hostname",
+    "--mdns-domain", "--cors", "--log-level"]);
+  const flags = new Set(["--auto", "--yolo", "--dangerously-skip-permissions",
+    "--print-logs", "--mdns", "--no-mdns"]);
+  const result = [cwd];
+  let project = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const key = arg.split("=", 1)[0];
+    if (["--session", "-s", "--prompt"].includes(key)) {
+      if (!arg.includes("=") && typeof args[++i] !== "string") throw new Error("missing option value");
+    } else if (["--continue", "-c", "--fork"].includes(arg)) {
+      // Session selection is replaced below; a startup prompt is not a continuation.
+    } else if (values.has(key)) {
+      result.push(arg);
+      if (!arg.includes("=")) {
+        if (typeof args[i + 1] !== "string") throw new Error("missing option value");
+        result.push(args[++i]);
+      }
+    } else if (flags.has(arg)) {
+      result.push(arg);
+    } else if (!arg.startsWith("-") && !project) {
+      if (["attach", "run", "serve", "web", "acp"].includes(arg)) throw new Error("only a local root TUI can restart");
+      project = true;
+    } else {
+      throw new Error("unsupported launch option; restart manually");
+    }
+  }
+  return [...result, "--session", sessionID];
+}
+
+async function restartSnapshot(api, sessionID) {
+  const input = api.renderer?.currentFocusedRenderable;
+  if (!api.state.ready || api.route.current?.name !== "session" ||
+      api.route.current.params?.sessionID !== sessionID ||
+      !api.state.session.get(sessionID) || api.state.session.get(sessionID).parentID ||
+      process.env[SUBAGENT_SESSION_ENV] || api.ui?.dialog.open ||
+      !input?.focused || input.isDestroyed || input.traits?.role !== "prompt" ||
+      input.traits?.owner !== "opencode" || typeof input.plainText !== "string" || input.plainText.length) {
+    throw new Error("session, dialog, or nonempty prompt is not restartable");
+  }
+  if (!api.keymap?.dispatchCommand || !/^opencode(?:\.exe)?$/i.test(path.basename(process.execPath))) {
+    throw new Error("restart requires the native OpenCode TUI with keymap support");
+  }
+  const signal = AbortSignal.timeout(2000);
+  const options = { signal, throwOnError: true };
+  const [status, permission, question] = await Promise.all([
+    api.client.session.status({}, options), api.client.permission.list({}, options),
+    api.client.question.list({}, options),
+  ]);
+  if (!status.data || !Array.isArray(permission.data) || !Array.isArray(question.data)) {
+    throw new Error("activity inspection unavailable");
+  }
+  if (Object.values(status.data).some((state) => state.type !== "idle") ||
+      permission.data.length || question.data.length || api.ui.dialog.open ||
+      api.route.current?.params?.sessionID !== sessionID || input.plainText.length ||
+      ["busy", "retry"].includes(api.state.session.status(sessionID)?.type)) {
+    throw new Error("active work or approval/question; skipped without queuing");
+  }
+  const cwd = process.cwd();
+  return { pid: process.pid, session: sessionID, cwd,
+    args: restartArguments(process.argv.slice(2), cwd, sessionID) };
+}
+
+// One process-local control endpoint, no durable requests or delayed restarts.
+// Loopback plus an unguessable capability avoids exposing exit to web origins.
+async function serveRestart(api, report, signal) {
+  if (process.env[SUBAGENT_SESSION_ENV] || !api.keymap?.dispatchCommand) return;
+  const token = randomUUID();
+  const sockets = new Set();
+  let exiting = false;
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.setEncoding("utf8");
+    const deadline = setTimeout(() => socket.destroy(), 3000);
+    socket.on("error", () => socket.destroy());
+    socket.on("close", () => { clearTimeout(deadline); sockets.delete(socket); });
+    let data = "";
+    let handled = false;
+    socket.on("data", async (chunk) => {
+      if (handled) return;
+      data += chunk;
+      if (data.length > 4096) return socket.destroy();
+      if (!data.includes("\n")) return;
+      handled = true;
+      try {
+        const request = JSON.parse(data.slice(0, data.indexOf("\n")));
+        if (request.token !== token || request.pane !== process.env.HERDR_PANE_ID ||
+            !["inspect", "exit"].includes(request.action) || exiting || signal.aborted) {
+          throw new Error("stale or invalid restart request");
+        }
+        const snapshot = await restartSnapshot(api, request.session);
+        if (signal.aborted || socket.destroyed || exiting) throw new Error("restart request expired");
+        if (request.action === "exit") exiting = true;
+        socket.end(`${JSON.stringify({ ok: true, ...snapshot })}\n`, () => {
+          // Normal OpenCode exit. Its non-atomic idle/exit race is documented.
+          // No signals, process kills, or prompt submission are used here.
+          if (request.action === "exit") api.keymap.dispatchCommand("app.exit");
+        });
+      } catch (error) {
+        socket.end(`${JSON.stringify({ ok: false, reason: error.message })}\n`);
+      }
+    });
+  });
+  server.on("error", () => {}); // Missing endpoint remains an explicit CLI refusal.
+  api.lifecycle.onDispose(() => {
+    server.close();
+    for (const socket of sockets) socket.destroy();
+  });
+  await new Promise((resolve) => {
+    server.once("error", resolve);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (address && !signal.aborted) {
+    await report("pane.report_metadata", {
+      pane_id: process.env.HERDR_PANE_ID, source: SOURCE, agent: AGENT,
+      applies_to_source: SOURCE,
+      tokens: { opencode_restart: `${process.pid}:${address.port}:${token}` },
+    }, signal);
+  }
+}
 
 function requestOnce(method, params, signal) {
   const socketPath = process.env.HERDR_SOCKET_PATH;
@@ -88,6 +216,7 @@ export default {
     let nextReportAt = 0;
     let reportPending = false;
     let readinessReported = false;
+    let restartStarted = false;
     const controller = new AbortController();
     const reportPromptReady = async () => {
       const input = api.renderer?.currentFocusedRenderable;
@@ -156,6 +285,10 @@ export default {
       }
       if (confirmedSessionID === sessionID) {
         if (!subagentSessionID) {
+          if (!restartStarted) {
+            restartStarted = true;
+            await serveRestart(api, requestOnce, controller.signal);
+          }
           await reportPromptReady();
           return;
         }
