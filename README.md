@@ -172,6 +172,8 @@ Explicit provisioning also transfers your existing client configuration to Windo
 
 The unpublished development candidate uses the server's keybindings and custom commands for bare `herdr --remote workbox`. Use `--remote-keybindings local` only when you want client-local bindings without custom commands. Commands are resolved on the endpoint; client-local command text is never sent for remote execution. Reattach hints retain the chosen profile and session.
 
+The development candidate also provides `herdr agent restart-opencode` for idle local OpenCode roots, preserving the exact conversation and supported launch options without resending a prompt. Busy, blocked, unsupported and failed instances are reported separately. The idle/exit check is not atomic, so avoid concurrent submissions. See [restart scope, limitations and exact Windows host shortcut setup](https://github.com/hdosys/herdr-ext/blob/master/PRODUCT.md#opencode-restart-development-candidate). Existing published builds and already-running OpenCode processes without the new integration do not gain this feature from a configuration reload alone.
+
 ### Fork-specific options
 
 Remote provisioning protects existing configuration: missing configuration is created automatically, unchanged settings are left alone, and differing settings require one confirmation (default No). Automation can explicitly allow replacement with `--provision --overwrite-config --yes`; `--yes` alone preserves differing settings. Ordinary connections never transfer settings or ask about them.

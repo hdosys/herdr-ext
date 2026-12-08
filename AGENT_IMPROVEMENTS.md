@@ -20,6 +20,28 @@ configuration repository.
 
 ## Proposals
 
+- **Status: proposed. Validate the complete native toolchain before a cold build.**
+  Restart-feature delivery encountered absent source files, an absent pinned Rust
+  toolchain, an empty Zig package cache and MSVC 14.52 headers requiring a newer
+  Clang than the source-compatible Zig 0.16 supplies. A side-by-side compatible
+  MSVC toolset resolved the demonstrated compiler mismatch without suppressions.
+  Extend the existing Candidate preflight to diagnose the compiler/header pairing
+  alongside its current source, memory and disk checks. Reuse provisioned compatible
+  tools rather than rediscovering them during each rebuild. First cold successful
+  Candidate took 309 seconds; later warm builds took 159 to 211 seconds. Exact
+  request-to-artifact timing was not retained. Owners: the existing Candidate runner
+  and source build prerequisite guidance, not a second installer pipeline.
+
+- **Status: proposed. Prove integration-install destination before native fixtures.**
+  `integration install opencode` resolves the user's home `.config/opencode`, not
+  the test's `HERDR_CONFIG_PATH`, `XDG_CONFIG_HOME` or `OPENCODE_CONFIG_DIR`. An
+  isolated restart fixture therefore replaced managed live-profile integration
+  copies unexpectedly. Use explicit test-only server/TUI plugin file references
+  for runtime probes; reserve installation tests for a proven isolated home.
+  Add this destination distinction to the existing native probe guidance. Expected
+  benefit: prevent profile mutation and avoid repeated cold plugin installation.
+  Owners: `CONTRIBUTING.md` and the existing integration test fixtures.
+
 - **Status: done. Validate replay whitespace using the source tree's attributes.**
   The reviewed hyperlink fix includes a native vendor patch whose blank context
   lines intentionally contain a space. Temporary-index validation ran inside the

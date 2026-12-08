@@ -213,6 +213,21 @@ behavior; code and tests remain the detailed implementation truth.
   with an advancing sequence when it returns. Process-exit and explicit hook-clear
   suppression remain fail closed, so a stale or replaced session cannot resurrect.
 
+## OpenCode restart
+
+The development restart command reuses managed launch and the existing pane-local
+OpenCode TUI integration. The integration exposes one ephemeral loopback endpoint
+with a process-local random capability published through existing pane metadata.
+Only the selected local root can acknowledge inspection or exit; no restart request
+is persisted, queued for idle, or replayed. The CLI binds the process and pane before
+exit, waits for the underlying shell, then checks the new process, exact session,
+working directory and normalized launch arguments. Startup prompts and fork/latest
+selection are not repeatable launch options. The endpoint and its bounded connections
+are disposed with the TUI. Existing Herdr API and frozen endpoint codecs are unchanged.
+OpenCode 1.19.6 normal exit cancels server runners; its status read and shutdown are
+not atomic. The selected Herdr-only implementation therefore explicitly retains this
+race rather than claiming non-aborting quiescence. It performs no forced termination.
+
 ## Draft-safe OpenCode messages
 
 **Status: selected follow-up design, not implemented.** `BACKLOG.md` owns the
