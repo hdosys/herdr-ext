@@ -73,11 +73,33 @@ impl App {
         else {
             return;
         };
+        // A shell-launched agent can exit without the terminal's shell exiting.
+        // Prove the shell has no children before retiring its retained identity.
+        // Pending launches remain reserved until their existing readiness deadline.
+        let returned_to_shell = self
+            .terminal_runtimes
+            .get(&terminal_id)
+            .is_some_and(|runtime| {
+                runtime
+                    .child_pid()
+                    .and_then(crate::platform::available_pane_shell)
+                    .is_some()
+            });
         let changed = self
             .state
             .terminals
             .get_mut(&terminal_id)
-            .is_some_and(|terminal| terminal.reconcile_managed_agent_at(Instant::now(), false));
+            .is_some_and(|terminal| {
+                if returned_to_shell
+                    && terminal.managed_agent_kind().is_some()
+                    && !terminal.managed_agent_launch_pending()
+                {
+                    terminal.clear_agent_runtime_identity_after_respawn();
+                    true
+                } else {
+                    terminal.reconcile_managed_agent_at(Instant::now(), false)
+                }
+            });
         if changed {
             self.state.mark_session_dirty();
             self.schedule_session_save();
