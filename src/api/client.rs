@@ -67,10 +67,12 @@ impl ApiClient {
     ) -> Result<serde_json::Value, ApiClientError> {
         let mut stream = self.connect()?;
         set_timeout_best_effort(&stream, TimeoutKind::Send, timeout)?;
-        set_timeout_best_effort(&stream, TimeoutKind::Recv, timeout)?;
         write_request(&mut stream, request)?;
-
-        let mut reader = BufReader::new(stream);
+        crate::ipc::set_local_stream_polling(&mut stream, true)?;
+        let mut reader = BufReader::new(DeadlineReader {
+            stream: &mut stream,
+            deadline: Instant::now() + timeout,
+        });
         read_json_line(&mut reader)
     }
 
@@ -129,7 +131,6 @@ impl ApiClient {
 
 enum TimeoutKind {
     Send,
-    Recv,
 }
 
 fn set_timeout_best_effort(
@@ -139,7 +140,6 @@ fn set_timeout_best_effort(
 ) -> io::Result<()> {
     let result = match kind {
         TimeoutKind::Send => stream.set_send_timeout(Some(timeout)),
-        TimeoutKind::Recv => stream.set_recv_timeout(Some(timeout)),
     };
     match result {
         Ok(()) => Ok(()),
@@ -205,7 +205,7 @@ impl Read for DeadlineReader<'_> {
             if Instant::now() >= self.deadline {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    "server status probe timed out",
+                    "API response timed out; request effects may be unknown",
                 ));
             }
             // Windows named pipes have no read timeout; peek-before-read keeps

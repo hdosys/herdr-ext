@@ -12,10 +12,24 @@ use crate::api::schema::{
 const STEP: Duration = Duration::from_millis(100);
 
 fn request(method: Method) -> io::Result<Value> {
-    super::super::send_request(&Request {
-        id: "cli:agent:restart-opencode".into(),
-        method,
-    })
+    let client = super::super::target::api_client()?;
+    let status = client
+        .status_with_timeout(Duration::from_secs(2))
+        .map_err(io::Error::other)?;
+    if status.protocol != Some(crate::protocol::PROTOCOL_VERSION) {
+        return Err(io::Error::other(
+            "Herdr server protocol does not match; restart not attempted",
+        ));
+    }
+    client
+        .request_value_with_timeout(
+            &Request {
+                id: "cli:agent:restart-opencode".into(),
+                method,
+            },
+            Duration::from_secs(3),
+        )
+        .map_err(io::Error::other)
 }
 
 fn control(agent: &Value, action: &str) -> io::Result<Value> {
@@ -110,7 +124,11 @@ fn restart(agent: &Value, exit_requested: &mut bool) -> Result<Value, String> {
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if super::pane_terminal_id(pane).map_err(fail)?.as_deref() != Some(terminal) {
+        let observed = request(Method::PaneGet(crate::api::schema::PaneTarget {
+            pane_id: pane.into(),
+        }))
+        .map_err(fail)?;
+        if observed["result"]["pane"]["terminal_id"] != terminal {
             return Err("terminal changed after exit; not relaunched".into());
         }
         if crate::platform::available_pane_shell(shell).is_some() {
@@ -137,10 +155,27 @@ fn restart(agent: &Value, exit_requested: &mut bool) -> Result<Value, String> {
     if let Some(error) = started.get("error") {
         return Err(format!("stopped, resume failed: {}", error["message"]));
     }
-    let resumed =
-        super::wait_for_named_agent(name, pane, Duration::from_secs(30), "opencode", terminal)
-            .map_err(fail)?
-            .map_err(|error| format!("resume not verified: {}", error["error"]["message"]))?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let resumed = loop {
+        let observed = request(Method::AgentGet(AgentTarget {
+            target: pane.into(),
+        }))
+        .map_err(fail)?;
+        let agent = &observed["result"]["agent"];
+        if agent["terminal_id"] != terminal {
+            return Err("terminal changed during resume".into());
+        }
+        if agent["agent_status"] == "blocked" {
+            return Err("resume blocked; inspect the dialog".into());
+        }
+        if agent["interactive_ready"] == true && agent["agent_session"]["value"] == session {
+            break agent.clone();
+        }
+        if Instant::now() >= deadline {
+            return Err("resume readiness deadline exceeded; no retry".into());
+        }
+        std::thread::sleep(STEP);
+    };
     if resumed["agent_session"]["value"] != session {
         return Err("resumed session identity does not match".into());
     }
