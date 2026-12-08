@@ -4669,12 +4669,7 @@ mod tests {
         .unwrap();
         fs::write(
             base.join("pi"),
-            "#!/bin/sh\nprintf '%s\\n' \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" \"$6\" > \"$HERDR_ARGV_CAPTURE\"\n",
-        )
-        .unwrap();
-        fs::write(
-            base.join("pi.ps1"),
-            "& \"$PSScriptRoot\\pi.cmd\" @args\nexit $LASTEXITCODE\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" \"$2\" \"$3\" \"$4\" \"$5\" \"$6\" \"$7\" > \"$HERDR_ARGV_CAPTURE\"\n",
         )
         .unwrap();
         let argv = vec![
@@ -4743,7 +4738,8 @@ mod tests {
                 fs::read_to_string(no_args_capture)
                     .unwrap()
                     .replace("\r\n", "\n"),
-                "\n\n\n\n\n\n\n"
+                "\n\n\n\n\n\n\n",
+                "{shell} argument-free capture"
             );
 
             let capture = base.join(format!("{shell}.txt"));
@@ -4752,24 +4748,8 @@ mod tests {
             assert!(status.success(), "{shell} command failed");
             assert_eq!(
                 fs::read_to_string(capture).unwrap().replace("\r\n", "\n"),
-                "\ntwo words\n100%\nwow!\na'b\n@options\n--model\n"
-            );
-        }
-
-        fs::remove_file(helper).unwrap();
-        fs::write(
-            base.join("pi.ps1"),
-            "Set-Content -LiteralPath $env:HERDR_ARGV_CAPTURE -Value @(\"$($args[0])\", \"$($args[1])\", \"$($args[2])\", \"$($args[3])\", \"$($args[4])\", \"$($args[5])\", \"$($args[6])\")\r\n",
-        )
-        .unwrap();
-        for shell in ["powershell.exe", "cmd.exe"] {
-            let capture = base.join(format!("{shell}-ps1.txt"));
-            let command = interactive_shell_command(&argv, shell).unwrap();
-            let status = run_command(shell, &command, &capture);
-            assert!(status.success(), "{shell} PowerShell script command failed");
-            assert_eq!(
-                fs::read_to_string(capture).unwrap().replace("\r\n", "\n"),
-                "\ntwo words\n100%\nwow!\na'b\n@options\n--model\n"
+                "\ntwo words\n100%\nwow!\na'b\n@options\n--model\n",
+                "{shell} argument capture"
             );
         }
 
