@@ -2459,6 +2459,7 @@ fn opencode_installation_follows_explicit_directory_before_xdg() {
     let base = unique_base();
     let xdg = base.join("xdg");
     let explicit = base.join("explicit");
+    fs::create_dir_all(&explicit).unwrap();
     std::env::set_var("XDG_CONFIG_HOME", &xdg);
     assert_eq!(super::env::opencode_dir().unwrap(), xdg.join("opencode"));
     std::env::set_var("OPENCODE_CONFIG_DIR", &explicit);
