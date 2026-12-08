@@ -116,13 +116,19 @@ def latest_publishable_commit(ref: str, project_root: Path = PROJECT_ROOT) -> st
         commit = _run_git(project_root, ["rev-parse", f"{commit}^"]).stdout.strip()
 
 
-def latest_build_zig(source: Path) -> str:
-    """Resolve the newest official stable Zig within the source's compiler line."""
+def minimum_build_zig(source: Path) -> tuple[int, int, int]:
+    """Read the source-owned compiler line shared by resolution and preflight."""
     manifest = (source / "vendor/libghostty-vt/build.zig.zon").read_text(encoding="utf-8")
     required = re.search(r'\.minimum_zig_version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', manifest)
     if required is None:
         raise DeltaWorkflowError("could not read the source Zig requirement")
-    minimum = tuple(map(int, required[1].split(".")))
+    major, minor, patch = map(int, required[1].split("."))
+    return major, minor, patch
+
+
+def latest_build_zig(source: Path) -> str:
+    """Resolve the newest official stable Zig within the source's compiler line."""
+    minimum = minimum_build_zig(source)
     with urllib.request.urlopen("https://ziglang.org/download/index.json", timeout=30) as response:
         releases = json.load(response)
     versions = [
@@ -133,7 +139,7 @@ def latest_build_zig(source: Path) -> str:
                   if number[:2] == minimum[:2] and number >= minimum]
     if not compatible:
         raise DeltaWorkflowError(
-            f"official Zig index has no stable release compatible with source requirement {required[1]}"
+            f"official Zig index has no stable release compatible with source requirement {'.'.join(map(str, minimum))}"
         )
     return max(compatible)[1]
 

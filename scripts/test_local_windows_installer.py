@@ -36,6 +36,7 @@ from scripts.local_windows_installer import (
     _portable_pty_test_arguments,
     _prune_completed_candidate_outputs,
     _require_integrated_development_source,
+    _require_native_toolchain,
     _require_candidate_cache_budget,
     _require_focused_tests,
     _require_focused_nextest_tests,
@@ -57,6 +58,28 @@ BUILD_NONCE = "c" * 32
 
 
 class LocalWindowsInstallerTests(unittest.TestCase):
+    def test_native_preflight_preserves_selected_compiler_and_header_pair(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            manifest = source / "vendor/libghostty-vt/build.zig.zon"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('.minimum_zig_version = "0.16.0",\n', encoding="utf-8")
+            (source / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.96.1"\n', encoding="utf-8")
+            with patch.dict("os.environ", {"ZIG": "selected-zig", "LIBGHOSTTY_VT_WINDOWS_LIBC": "selected-libc"}, clear=True):
+                with patch("scripts.local_windows_installer._run") as run:
+                    run.side_effect = [subprocess.CompletedProcess([], 0, "rustc test", ""),
+                                       subprocess.CompletedProcess([], 0, "0.16.0", ""),
+                                       subprocess.CompletedProcess([], 0, "", "")]
+                    _require_native_toolchain(source)
+                    self.assertEqual(run.call_args.args[0], "selected-zig")
+                    self.assertEqual(run.call_args.args[1][-2:], ["--libc", "selected-libc"])
+                    run.reset_mock(side_effect=True)
+                    run.side_effect = [subprocess.CompletedProcess([], 0, "rustc test", ""),
+                                       subprocess.CompletedProcess([], 0, "0.17.0", "")]
+                    with self.assertRaisesRegex(LocalInstallerError, "does not match the source compiler line"):
+                        _require_native_toolchain(source)
+                    self.assertEqual(run.call_count, 2)
+
     def test_candidate_cache_budget_preserves_cache_on_resource_failure(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

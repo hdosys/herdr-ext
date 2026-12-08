@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -24,6 +25,7 @@ try:
     from scripts.delta_workflow import (
         DEVELOPMENT_BRANCH,
         DeltaWorkflowError,
+        minimum_build_zig,
         unintegrated_topic_worktrees,
         validate_changed_integration_asset_versions,
     )
@@ -31,6 +33,7 @@ except ModuleNotFoundError:
     from delta_workflow import (  # type: ignore[no-redef]
         DEVELOPMENT_BRANCH,
         DeltaWorkflowError,
+        minimum_build_zig,
         unintegrated_topic_worktrees,
         validate_changed_integration_asset_versions,
     )
@@ -1197,6 +1200,36 @@ def test_one(options: argparse.Namespace) -> None:
         _run_normal_focused_test(source, cargo_target, jobs, options.test_filter)
 
 
+def _require_native_toolchain(source: Path) -> None:
+    """Fail before Cargo work when the selected native compiler/header pair cannot build."""
+    toolchain = tomllib.loads((source / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
+    toolchain = os.environ.get("RUSTUP_TOOLCHAIN") or toolchain
+    rust = _run("rustup", ["run", toolchain, "rustc", "--version"], cwd=source, timeout=15)
+    zig = os.environ.get("ZIG") or "zig"
+    version = _run(zig, ["version"], cwd=source, timeout=15).stdout.strip()
+    minimum = minimum_build_zig(source)
+    actual = tuple(map(int, version.split("."))) if re.fullmatch(r"\d+\.\d+\.\d+", version) else ()
+    if actual[:2] != minimum[:2] or actual < minimum:
+        raise LocalInstallerError(
+            f"Zig {version} does not match the source compiler line {minimum[0]}.{minimum[1]}; "
+            "use delta_workflow.py resolve-zig before provisioning"
+        )
+    arguments = ["build-obj", f"-j{_available_cpu_count()}", "-target", "x86_64-windows-msvc", "-lc",
+                 "-fno-emit-bin", "-cflags", "-std=c++17", "--",
+                 str(Path(__file__).with_name("windows_toolchain_probe.cpp"))]
+    if libc := os.environ.get("LIBGHOSTTY_VT_WINDOWS_LIBC"):
+        arguments.extend(["--libc", libc])
+    try:
+        _run(zig, arguments, cwd=source, timeout=30)
+    except LocalInstallerError as error:
+        raise LocalInstallerError(
+            f"native compiler/header preflight failed before Cargo: {error}. "
+            "Select source-compatible Zig and compatible MSVC headers via LIBGHOSTTY_VT_WINDOWS_LIBC; "
+            "do not suppress header checks or remove caches."
+        ) from error
+    print(f"native_toolchain_preflight=passed rust={rust.stdout.strip()} zig={version}", flush=True)
+
+
 def candidate(options: argparse.Namespace) -> None:
     total_started = time.monotonic()
     source = _source_root(options.source_worktree)
@@ -1263,6 +1296,7 @@ def candidate(options: argparse.Namespace) -> None:
         print(f"total_elapsed_seconds={time.monotonic() - total_started:.3f}")
         return
 
+    _require_native_toolchain(source)
     cargo_target = _directory(options.cargo_target_dir, "--cargo-target-dir")
     jobs = _available_cpu_count()
     print(f"cargo_jobs={jobs}")
