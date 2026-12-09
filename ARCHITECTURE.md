@@ -213,17 +213,22 @@ behavior; code and tests remain the detailed implementation truth.
   with an advancing sequence when it returns. Process-exit and explicit hook-clear
   suppression remain fail closed, so a stale or replaced session cannot resurrect.
 
-## OpenCode restart
+## Agent context and controlled exit
 
-The development restart command reuses managed launch and the existing pane-local
-OpenCode TUI integration. The integration exposes one ephemeral loopback endpoint
-with a process-local random capability published through existing pane metadata.
-Only the selected local root can acknowledge inspection or exit; no restart request
-is persisted, queued for idle, or replayed. The CLI binds the process and pane before
-exit, waits for the underlying shell, then checks the new process, exact session,
-working directory and normalized launch arguments. Startup prompts and fork/latest
-selection are not repeatable launch options. The endpoint and its bounded connections
-are disposed with the TUI. Existing Herdr API and frozen endpoint codecs are unchanged.
+Personal restart orchestration lives outside Herdr. The CLI provides bounded
+`resume-context` and identity-bound `request-exit` operations through the existing
+pane-local OpenCode integration. It does not select multiple agents, wait for an
+exit, relaunch or aggregate workflow results. `pane process-info` exposes terminal
+identity and the existing childless-shell observation to callers; managed launch
+remains its existing owner. No native endpoint codec is changed.
+
+The integration exposes one ephemeral loopback endpoint with a process-local random
+capability in existing pane metadata. Only the selected local root can acknowledge
+inspection or exit; nothing is persisted, queued for idle, or replayed. Its context
+normalizes agent-specific resume arguments without repeating startup prompts or
+fork/latest selection. The endpoint and bounded connections are disposed with the
+TUI. Context/exit controls currently support OpenCode only; this is not a generic
+resume capability claim for other agents or a provider framework.
 OpenCode 1.19.6 normal exit cancels server runners; its status read and shutdown are
 not atomic. The selected Herdr-only implementation therefore explicitly retains this
 race rather than claiming non-aborting quiescence. It performs no forced termination.

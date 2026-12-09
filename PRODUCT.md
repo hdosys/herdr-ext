@@ -345,101 +345,50 @@ tests remain the detailed implementation truth.
   are present, without interrupting healthy remote views or changing restored
   selection.
 
-## OpenCode restart (development candidate)
+## Agent context and controlled exit (development candidate)
 
-`herdr agent restart-opencode <target>` restarts one identified, named local
-OpenCode root TUI. `--workspace ID` selects that workspace and `--all` selects
-OpenCode roots in the current local Herdr server session, not other saved sessions,
-remote machines, or arbitrary operating-system processes. The command reports each
-instance as resumed, skipped, blocked, or failed. It never queues a later restart.
+Herdr supplies per-agent building blocks for external workflows, not a personal
+restart orchestrator:
 
-The supported path requires the new Herdr TUI integration to be loaded in OpenCode.
-It checks the selected session, foreground process, empty focused prompt, dialogs,
-server session activity, permissions and questions, requests normal OpenCode exit,
-waits for the shell, and uses managed launch to reopen the exact session. It preserves
-the effective working directory and supported launch options. Consumed `--prompt`,
-`--continue`, `--session` and `--fork` actions are replaced with the exact session
-selection, never replayed. Unknown launch syntax, attached child clients and missing
-integration are refused.
-On Windows, paths or retained option values containing `%` or `!` are refused
-before exit because environment and delayed expansion depend on the existing
-shell. Spaces, parentheses and quoted option values retain their spelling.
+- `herdr agent resume-context <target>` inspects an idle local agent and returns
+  its name, pane and terminal identity, process and shell PIDs, selected session,
+  effective cwd and supported resume arguments as flat JSON.
+- `herdr agent request-exit <target> --expect-pid PID --expect-session SID
+  --expect-terminal TERMINAL` checks those expected identities and requests normal
+  exit. Its `agent_exit_requested` response acknowledges the request, not completed
+  process termination. It neither waits for the shell nor starts another process.
+- `herdr pane process-info --pane <target>` exposes terminal identity and
+  `shell_available`, using the existing childless-shell observer. Callers must
+  preserve pane/terminal/shell identity when waiting before an explicit new start.
 
-Herdr sends no continuation prompt; restoring a conversation
-does not itself instruct the model to continue unfinished work. Independently installed
-OpenCode workflow plugins retain their own continuation behavior.
+Context and exit controls currently support only named local OpenCode root TUIs
+with the loaded integration. Other agents, remote targets, attached children,
+unknown launch syntax, missing context, active work, dialogs and nonempty prompts
+are refused. Resume arguments retain supported launch options and the exact
+selected session, but do not replay consumed startup prompts, forks or latest-session
+selection. Windows `%` and `!` expansion remains unsupported; spaces, parentheses
+and quoted option values retain their spelling.
 
-This is explicitly a best-effort idle check, not atomic quiescence. OpenCode 1.x can
-accept work between the check and normal exit, and its shutdown can cancel that work.
-The user selected this lightweight Herdr-only trade-off. Avoid concurrent submissions
-during restart. Herdr never adds a kill fallback, answers a dialog, or retries an
-uncertain exit. A failure after exit can leave the pane at its shell; inspect the
-reported result before manually resuming.
+Success is JSON on stdout with exit code zero. Refusals and failures use JSON on
+stderr with exit code one. `agent_not_idle` identifies busy/pending admission;
+`agent_control_blocked`, `agent_control_unavailable` and `agent_identity_changed`
+identify known refusals. `command_failed` includes transport and uncertain-response
+failures, which must not trigger automatic exit/start retries.
 
-### Windows host shortcut setup
+The OpenCode idle check and normal exit are not atomic: newly admitted work can
+race with shutdown. No forced-kill fallback, delayed restart, dialog answering or
+continuation prompt is provided. Selection, sequencing, result aggregation and
+shortcut policy belong to the external workflow. The former native
+`restart-opencode` command has no retained alias or parallel implementation.
 
-The host file is independent of synchronized OpenCode workflow files. Run
-`herdr --help` on the host in the same environment used to launch Herdr and use its
-`Config:` path. Release builds resolve `HERDR_CONFIG_PATH` first, then
-`XDG_CONFIG_HOME\herdr\config.toml`, `APPDATA\herdr\config.toml`,
-`USERPROFILE\AppData\Roaming\herdr\config.toml`,
-`HOME\.config\herdr\config.toml`, then the process temporary directory's
-`herdr\config.toml`. An explicit path is used literally, without tilde expansion.
-The ordinary Windows path is `%APPDATA%\herdr\config.toml`; a previously started
-server can have a different environment. Do not copy a Sandbox configuration over
-the host file.
-
-Merge `prefix` into the existing `[keys]` table only if Ctrl+A is desired; the
-default is Ctrl+B. Append one command entry after checking existing custom bindings:
-
-```toml
-[keys]
-prefix = "ctrl+a"
-
-[[keys.command]]
-key = "prefix+alt+r"
-type = "popup"
-command = '"%HERDR_BIN_PATH%" agent restart-opencode --all --pause'
-description = "Restart idle OpenCode sessions"
-width = "90%"
-height = "70%"
-```
-
-This is **Ctrl+A, then Alt+R**. Prefix plus uppercase R (`prefix+shift+r`) is
-already reload-config; lowercase r is resize mode. The alternative above is free
-in the shipped defaults, but an existing host override must be preserved or
-deliberately reassigned. Do not add a duplicate `[keys]` table. User bindings take
-precedence over defaults; an explicit user binding can disable a conflicting
-custom command. Windows custom commands use cmd syntax, hence `%HERDR_BIN_PATH%`,
-not PowerShell variable syntax. For workspace-only scope replace `--all` with
-`--workspace "%HERDR_ACTIVE_WORKSPACE_ID%"`; for one pane use
-`"%HERDR_ACTIVE_PANE_ID%"` instead of `--all`.
-
-Run `herdr config check`, then `herdr server reload-config --json` against the
-intended local session. Require an applied result, not partial or failed. This
-activates shortcut changes without restarting Herdr. The command and integration
-require local build `2026.12.08.2246Z` (development commit
-`2aceec0fa027ca704073702d7fd69f1e3e1f11aa`) or a descendant containing this feature,
-not the existing published release. Activating
-that binary and initially loading its integration into old OpenCode processes are
-separate user-controlled steps; a config reload does not replace running binaries
-or hot-load an OpenCode plugin. Existing processes without the integration are
-reported as skipped rather than forcibly bootstrapped.
-
-For initial activation, install the candidate only when ready to change the host.
-If setup stages it while Herdr is running, finish work and exit old Herdr sessions
-normally before starting the new runtime. Verify both `herdr --version` and
-`herdr status server`. Then inspect `herdr integration status`: the OpenCode
-installer destination is the nonempty `OPENCODE_CONFIG_DIR`, otherwise
-`XDG_CONFIG_HOME/opencode`, otherwise `.config/opencode` under the first nonempty
-`HOME`, `USERPROFILE`, or combined `HOMEDRIVE`/`HOMEPATH`. This is independent of
-`HERDR_CONFIG_PATH`. The destination must already exist. Only if it is the intended
-OpenCode configuration directory, run
-`herdr integration install opencode` with the new binary and require integration
-version 30. Status, installation and removal use that same directory resolver.
-Load the integration in newly started OpenCode processes; pre-feature processes
-need a first user-controlled exit/resume with their original launch options.
-Subsequent workflow/configuration refreshes can use the shortcut.
+The controls require development build `2026.12.09.1031Z`, source
+`e1085132e210e751c1876a72c4a9c14e768d8e63`, or a descendant, and loaded OpenCode
+integration version 31. Reloading Herdr configuration does not replace a running
+binary or hot-load an OpenCode plugin. Initial activation is user-controlled.
+Inspect `herdr integration status` before installation: status/install/removal use
+nonempty `OPENCODE_CONFIG_DIR`, then `XDG_CONFIG_HOME/opencode`, then the existing
+home `.config/opencode` default. The directory must exist. `HERDR_CONFIG_PATH`
+selects Herdr configuration only, not the OpenCode integration directory.
 
 ## Release Promise
 
