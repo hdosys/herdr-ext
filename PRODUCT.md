@@ -390,6 +390,19 @@ nonempty `OPENCODE_CONFIG_DIR`, then `XDG_CONFIG_HOME/opencode`, then the existi
 home `.config/opencode` default. The directory must exist. `HERDR_CONFIG_PATH`
 selects Herdr configuration only, not the OpenCode integration directory.
 
+For Herdr Sandbox provisioning, prepare the host before transferring its agent
+configuration: activate the intended host runtime, inspect the selected OpenCode
+integration directory, and use that runtime's `herdr integration install opencode`
+when its managed integration needs updating. Require `opencode: current (v31)`
+before transferring the configuration and before starting new OpenCode processes.
+Pulling the personal workflow repository alone does not update ignored managed
+integration copies. The Sandbox's missing-integration installation preserves
+existing states, including outdated copies; it is not an upgrade of transferred
+plugins. A fresh guest therefore does not by itself establish the required
+integration version. Verify matching host/guest Herdr identity and guest integration
+state before testing the personal workflow. This preparation contract is distinct
+from evidence of an actual fresh provision, which must be established separately.
+
 ## Release Promise
 
 - Published snapshot assets are the exact retained outputs of one successful manual
