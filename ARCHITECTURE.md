@@ -230,7 +230,7 @@ fork/latest selection. The endpoint and bounded connections are disposed with th
 TUI. Context/exit controls currently support OpenCode only; this is not a generic
 resume capability claim for other agents or a provider framework.
 OpenCode 1.19.6 normal exit cancels server runners; its status read and shutdown are
-not atomic. The selected Herdr-only implementation therefore explicitly retains this
+not atomic. The supported OpenCode control path therefore explicitly retains this
 race rather than claiming non-aborting quiescence. It performs no forced termination.
 
 ## Draft-safe OpenCode messages
