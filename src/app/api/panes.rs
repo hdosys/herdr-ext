@@ -538,6 +538,12 @@ impl App {
             return encode_error(id, "pane_not_found", "pane not found");
         };
         let shell_pid = runtime.child_pid();
+        let Some(terminal_id) = self.state.terminal_id_for_pane(ws_idx, pane_id) else {
+            return encode_error(id, "pane_not_found", "pane has no terminal");
+        };
+        let shell_available = shell_pid
+            .and_then(crate::platform::available_pane_shell)
+            .is_some();
         let foreground_job = shell_pid.and_then(crate::detect::foreground_job);
         let foreground_process_group_id = foreground_job.as_ref().map(|job| job.process_group_id);
         let foreground_processes = foreground_job
@@ -562,6 +568,8 @@ impl App {
             ResponseResult::PaneProcessInfo {
                 process_info: PaneProcessInfo {
                     pane_id: public_pane_id,
+                    terminal_id: terminal_id.to_string(),
+                    shell_available,
                     shell_pid,
                     foreground_process_group_id,
                     tty: None,

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-mod restart;
+mod control;
 
 use crate::api::schema::{
     AgentPromptParams, AgentPromptWaitOptions, AgentReadParams, AgentRenameParams,
@@ -28,7 +28,8 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         "wait" => agent_wait(&args[1..]),
         "attach" => agent_attach(&args[1..]),
         "start" => agent_start(&args[1..]),
-        "restart-opencode" => restart::run(&args[1..]),
+        "resume-context" => control::run(&args[1..], false),
+        "request-exit" => control::run(&args[1..], true),
         "explain" => agent_explain(&args[1..]),
         "help" | "--help" | "-h" => {
             print_agent_help();
@@ -933,7 +934,8 @@ fn agent_read(args: &[String]) -> std::io::Result<i32> {
 }
 
 fn print_agent_help() {
-    println!("  herdr agent restart-opencode <target> | --workspace ID | --all [--pause]");
+    println!("  herdr agent resume-context <target>");
+    println!("  herdr agent request-exit <target> --expect-pid PID --expect-session SID --expect-terminal TERMINAL");
     eprintln!("herdr agent commands:");
     eprintln!("  herdr agent list");
     eprintln!("  herdr agent get <target>");

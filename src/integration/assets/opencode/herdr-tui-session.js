@@ -1,7 +1,7 @@
 // installed by herdr
 // managed by herdr; reinstalling or updating the integration overwrites this file.
 // HERDR_INTEGRATION_ID=opencode-tui
-// HERDR_INTEGRATION_VERSION=30
+// HERDR_INTEGRATION_VERSION=31
 
 import net from "node:net";
 import { randomUUID } from "node:crypto";
@@ -16,7 +16,7 @@ const MAX_RESPONSE_CHARACTERS = 64 * 1024;
 
 // Reuse the current invocation, but never replay consumed startup actions.
 // Unknown CLI grammar is refused instead of guessing at option/value boundaries.
-export function restartArguments(args, cwd, sessionID) {
+export function resumeArguments(args, cwd, sessionID) {
   const values = new Set(["--model", "-m", "--agent", "--port", "--hostname",
     "--mdns-domain", "--cors", "--log-level"]);
   const flags = new Set(["--auto", "--yolo", "--dangerously-skip-permissions",
@@ -42,13 +42,13 @@ export function restartArguments(args, cwd, sessionID) {
       if (["attach", "run", "serve", "web", "acp"].includes(arg)) throw new Error("only a local root TUI can restart");
       project = true;
     } else {
-      throw new Error("unsupported launch option; restart manually");
+      throw new Error("unsupported launch option; no resume context available");
     }
   }
   return [...result, "--session", sessionID];
 }
 
-async function restartSnapshot(api, sessionID) {
+async function resumeContext(api, sessionID) {
   const input = api.renderer?.currentFocusedRenderable;
   if (!api.state.ready || api.route.current?.name !== "session" ||
       api.route.current.params?.sessionID !== sessionID ||
@@ -56,10 +56,10 @@ async function restartSnapshot(api, sessionID) {
       process.env[SUBAGENT_SESSION_ENV] || api.ui?.dialog.open ||
       !input?.focused || input.isDestroyed || input.traits?.role !== "prompt" ||
       input.traits?.owner !== "opencode" || typeof input.plainText !== "string" || input.plainText.length) {
-    throw new Error("session, dialog, or nonempty prompt is not restartable");
+    throw new Error("session, dialog, or nonempty prompt does not allow controlled exit");
   }
   if (!api.keymap?.dispatchCommand || !/^opencode(?:\.exe)?$/i.test(path.basename(process.execPath))) {
-    throw new Error("restart requires the native OpenCode TUI with keymap support");
+    throw new Error("control requires the native OpenCode TUI with keymap support");
   }
   const signal = AbortSignal.timeout(2000);
   const options = { signal, throwOnError: true };
@@ -78,12 +78,12 @@ async function restartSnapshot(api, sessionID) {
   }
   const cwd = process.cwd();
   return { pid: process.pid, session: sessionID, cwd,
-    args: restartArguments(process.argv.slice(2), cwd, sessionID) };
+    args: resumeArguments(process.argv.slice(2), cwd, sessionID) };
 }
 
 // One process-local control endpoint, no durable requests or delayed restarts.
 // Loopback plus an unguessable capability avoids exposing exit to web origins.
-async function serveRestart(api, report, signal) {
+async function serveControl(api, report, signal) {
   if (process.env[SUBAGENT_SESSION_ENV] || !api.keymap?.dispatchCommand) return;
   const token = randomUUID();
   const sockets = new Set();
@@ -106,10 +106,10 @@ async function serveRestart(api, report, signal) {
         const request = JSON.parse(data.slice(0, data.indexOf("\n")));
         if (request.token !== token || request.pane !== process.env.HERDR_PANE_ID ||
             !["inspect", "exit"].includes(request.action) || exiting || signal.aborted) {
-          throw new Error("stale or invalid restart request");
+          throw new Error("stale or invalid control request");
         }
-        const snapshot = await restartSnapshot(api, request.session);
-        if (signal.aborted || socket.destroyed || exiting) throw new Error("restart request expired");
+        const snapshot = await resumeContext(api, request.session);
+        if (signal.aborted || socket.destroyed || exiting) throw new Error("control request expired");
         if (request.action === "exit") exiting = true;
         socket.end(`${JSON.stringify({ ok: true, ...snapshot })}\n`, () => {
           // Normal OpenCode exit. Its non-atomic idle/exit race is documented.
@@ -135,7 +135,7 @@ async function serveRestart(api, report, signal) {
     await report("pane.report_metadata", {
       pane_id: process.env.HERDR_PANE_ID, source: SOURCE, agent: AGENT,
       applies_to_source: SOURCE,
-      tokens: { opencode_restart: `${process.pid}:${address.port}:${token}` },
+      tokens: { opencode_control: `${process.pid}:${address.port}:${token}` },
     }, signal);
   }
 }
@@ -216,7 +216,7 @@ export default {
     let nextReportAt = 0;
     let reportPending = false;
     let readinessReported = false;
-    let restartStarted = false;
+    let controlStarted = false;
     const controller = new AbortController();
     const reportPromptReady = async () => {
       const input = api.renderer?.currentFocusedRenderable;
@@ -285,9 +285,9 @@ export default {
       }
       if (confirmedSessionID === sessionID) {
         if (!subagentSessionID) {
-          if (!restartStarted) {
-            restartStarted = true;
-            await serveRestart(api, requestOnce, controller.signal);
+          if (!controlStarted) {
+            controlStarted = true;
+            await serveControl(api, requestOnce, controller.signal);
           }
           await reportPromptReady();
           return;

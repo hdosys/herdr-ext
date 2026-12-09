@@ -315,13 +315,15 @@ fn agent_command() -> Command {
         .about("Control and inspect agent panes")
         .subcommand(Command::new("list").about("List agents"))
         .subcommand(
-            Command::new("restart-opencode")
-                .about("Restart idle local OpenCode roots and reopen their exact conversations without prompt replay")
-                .arg(Arg::new("target").value_name("TARGET"))
-                .arg(option("workspace", "ID"))
-                .arg(flag("all").help("All OpenCode instances in this local Herdr session, not other sessions or machines"))
-                .arg(flag("pause").help("Keep popup results visible until Enter"))
-                .group(ArgGroup::new("scope").args(["target", "workspace", "all"]).required(true)),
+            id_command("resume-context", "target", "Inspect exact resume context for an idle local agent (currently OpenCode)")
+        )
+        .subcommand(
+            Command::new("request-exit")
+                .about("Request guarded normal exit from the identified local agent, without waiting or restarting")
+                .arg(required("target", "TARGET"))
+                .arg(option("expect-pid", "PID").required(true))
+                .arg(option("expect-session", "SID").required(true))
+                .arg(option("expect-terminal", "TERMINAL").required(true)),
         )
         .subcommand(id_command("get", "target", "Show an agent"))
         .subcommand(

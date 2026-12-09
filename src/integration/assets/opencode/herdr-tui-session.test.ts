@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, expect, mock, test, vi } from "bun:test";
-import { restartArguments } from "./herdr-tui-session.js";
+import { resumeArguments } from "./herdr-tui-session.js";
 
 test("restart preserves launch flags and exact cwd/session without replaying startup effects", () => {
-  expect(restartArguments(["relative-project", "--model", "openai/test", "--agent=build",
+  expect(resumeArguments(["relative-project", "--model", "openai/test", "--agent=build",
     "--port", "0", "--hostname", "127.0.0.1", "--continue", "--fork", "--prompt", "write once",
     "--session=old"], "C:\\work space", "ses_exact")).toEqual([
       "C:\\work space", "--model", "openai/test", "--agent=build", "--port", "0",
       "--hostname", "127.0.0.1", "--session", "ses_exact",
     ]);
-  expect(() => restartArguments(["attach", "http://localhost:1"], "/work", "ses_exact")).toThrow();
-  expect(() => restartArguments(["--new-option", "value"], "/work", "ses_exact")).toThrow();
+  expect(() => resumeArguments(["attach", "http://localhost:1"], "/work", "ses_exact")).toThrow();
+  expect(() => resumeArguments(["--new-option", "value"], "/work", "ses_exact")).toThrow();
 });
 
 const requests: unknown[] = [];
