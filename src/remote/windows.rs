@@ -389,7 +389,7 @@ pub(super) fn powershell_config_import_command(
     overwrite: bool,
 ) -> String {
     let script = format!(
-        "{}; [Console]::In.ReadToEnd() | & $herdr 'config' 'provision-import'{}; exit $LASTEXITCODE",
+        "{}; & $herdr 'config' 'provision-import'{}; exit $LASTEXITCODE",
         powershell_herdr_prefix(Some(executable), sidecar),
         if overwrite {
             " '--overwrite'"
