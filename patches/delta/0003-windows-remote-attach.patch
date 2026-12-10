@@ -10733,7 +10733,7 @@ index 0000000000000000000000000000000000000000..e8cb910f41b49f672c0d39eedfd56b88
 +    overwrite: bool,
 +) -> String {
 +    let script = format!(
-+        "{}; [Console]::In.ReadToEnd() | & $herdr 'config' 'provision-import'{}; exit $LASTEXITCODE",
++        "{}; & $herdr 'config' 'provision-import'{}; exit $LASTEXITCODE",
 +        powershell_herdr_prefix(Some(executable), sidecar),
 +        if overwrite {
 +            " '--overwrite'"
@@ -12496,4 +12496,3 @@ index 854bacdcee8d58a111360453fe520ac9e8671c59..e3c07a50ca8c71f4469d13dfbe627fea
          let release = ReleaseInfo {
 -- 
 2.56.0.windows.3
-
