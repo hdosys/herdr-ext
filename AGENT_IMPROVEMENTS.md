@@ -533,19 +533,33 @@ configuration repository.
   ID had been recorded. A later user-run four-child probe showed only two visible
   panes, but `herdr integration status` proved that the running OpenCode process had
   loaded integration v15 while source owned v16. OpenCode plugins are startup-loaded,
-  so that run could not test the current implementation. The exact check requires a
-  current integration status, reinstalling any outdated integration, fully restarting
-  OpenCode, then using provider-authenticated concurrent direct-child creation. The
-  repository has no credential-free native child trigger, and a synthetic event
-  driver would duplicate the Bun harness without proving restore or native pane
-  placement. Resume only in a user-authorized provider session; the existing Bun suite
-  remains the deterministic split-logic owner. Owner: the OpenCode native Candidate
-  acceptance boundary, reusing its current split probe rather than a second harness.
+  so that run could not test the current implementation.
 
-  Current disposition: keep blocked. A current-integration, restored,
-  provider-backed session and its authorized activation are still required.
-  Ordinary asset checks are not a substitute; no live restart or provider probe
-  is part of the selected maintenance work.
+  Reconciliation: read-only native inspection found matching Herdr client/server
+  build `2026.12.10.1342Z` and installed OpenCode integration v31. The old installed
+  version mismatch is no longer the observed blocker; status does not prove which
+  plugin a restored process loaded. Source `3c14079ddb0908c50df68d8e2d69407d6ef2c8e6`
+  includes the shared loopback resume arguments and the deterministic test
+  `tiles five concurrent direct children across the complete tab` in
+  `src/integration/assets/opencode/herdr-agent-state.test.ts`. That suite mocks
+  transport and endpoint health; it does not prove persisted-root restoration,
+  provider-backed child creation or native pane placement. Recorded native acceptance
+  covers a managed root with five direct children, not restoration after Herdr restart.
+  No checked-in isolated probe or passing acceptance record for the combined restored
+  scenario was located.
+
+  Current disposition: worthwhile, still blocked at the native acceptance boundary,
+  not by missing provider authorization. The active OpenAI subscription is authorized,
+  but no existing task-owned isolated restored-root probe was established that safely
+  reuses its native authentication without changing live sessions or integration.
+  Completion requires that isolated boundary, a verified current loaded integration,
+  the persisted root identity and reachable attach endpoint, then concurrent direct
+  children with observed session-to-pane mappings and complete-tab geometry. Main
+  remains eligible for subdivision; it is not a permanently reserved half-width pane.
+  Do not substitute asset checks, a synthetic harness or another credential/provider,
+  or restart/update live Herdr or OpenCode to clear this item. Owner: the OpenCode
+  native Candidate acceptance boundary; retain the existing Bun suite as the
+  deterministic split-logic owner.
 
 - **Status: done. Fail local Candidate builds before Cargo when Windows
   commit headroom is exhausted.** Read the Windows committed-bytes and commit-limit
