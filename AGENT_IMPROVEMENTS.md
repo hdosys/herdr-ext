@@ -531,9 +531,9 @@ configuration repository.
   attachable endpoint. After that fix, seven simultaneous child events all read the
   pre-split layout and repeatedly divided the Main pane because no prior child pane
   ID had been recorded. A later user-run four-child probe showed only two visible
-  panes, but `herdr integration status` proved that the running OpenCode process had
-  loaded integration v15 while source owned v16. OpenCode plugins are startup-loaded,
-  so that run could not test the current implementation.
+  panes, but `herdr integration status` reported installed integration v15 while
+  source owned v16. OpenCode plugins are startup-loaded; installed-file status alone
+  did not establish that the run used the current implementation.
 
   Reconciliation: read-only native inspection found matching Herdr client/server
   build `2026.12.10.1342Z` and installed OpenCode integration v31. The old installed
