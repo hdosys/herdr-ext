@@ -309,6 +309,33 @@ pub(crate) fn terminal_erase_byte() -> Option<u8> {
     None
 }
 
+/// Error kind marker for a terminal that momentarily has no usable grid.
+///
+/// A window drag can sample a zero-sized grid before the terminal settles, so
+/// this is distinct from a real terminal failure. Startup still rejects it; the
+/// resize watcher treats it as a transient sample instead of a dead terminal.
+#[derive(Debug)]
+pub(crate) struct ZeroSizedGridError;
+
+impl std::fmt::Display for ZeroSizedGridError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("terminal reported a zero-sized grid")
+    }
+}
+
+impl std::error::Error for ZeroSizedGridError {}
+
+pub(crate) fn zero_sized_terminal_grid_error() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, ZeroSizedGridError)
+}
+
+/// Whether an error only means the terminal has no usable size yet, so a
+/// resizing terminal should keep its last known geometry instead of detaching.
+pub(crate) fn is_transient_terminal_grid_error(err: &std::io::Error) -> bool {
+    err.get_ref()
+        .is_some_and(|inner| inner.is::<ZeroSizedGridError>())
+}
+
 pub(crate) fn terminal_grid_size() -> std::io::Result<(u16, u16)> {
     #[cfg(unix)]
     let (cols, rows) = unix_common::read_terminal_grid_size()?;
@@ -318,10 +345,7 @@ pub(crate) fn terminal_grid_size() -> std::io::Result<(u16, u16)> {
     let (cols, rows) = fallback::read_terminal_grid_size()?;
 
     if cols == 0 || rows == 0 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "terminal reported a zero-sized grid",
-        ));
+        return Err(zero_sized_terminal_grid_error());
     }
     Ok((cols, rows))
 }
