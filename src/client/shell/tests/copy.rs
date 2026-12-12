@@ -1550,6 +1550,89 @@ fn navigator_scrollbar_click_and_drag_scroll_without_opening_a_destination() {
 }
 
 #[test]
+fn navigator_search_on_open_routes_first_character_and_preserves_manual_search() {
+    let press =
+        |code, modifiers| RawInputEvent::Key(crate::input::TerminalKey::new(code, modifiers));
+    let plain = |code| press(code, KeyModifiers::empty());
+    for (ui, search_on_open) in [
+        ("", false),
+        ("[ui]\ngoto_search_on_open = false", false),
+        ("[ui]\ngoto_search_on_open = true", true),
+    ] {
+        let config: Config = toml::from_str(&format!("[keys]\ngoto = 'ctrl+p'\n{ui}")).unwrap();
+        let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
+        let mut projected = snapshot();
+        projected.panes[0].label = Some("alpha".into());
+        let mut second = projected.panes[0].clone();
+        second.pane_id = "pane_2".into();
+        second.label = Some("zebra".into());
+        second.focused = false;
+        projected.panes.push(second);
+        state.set_snapshot(Box::new(projected));
+        state.set_pane_surface(surface());
+
+        let open = || press(KeyCode::Char('p'), KeyModifiers::CONTROL);
+        let frame_text = |state: &mut ClientShellState| {
+            let frame = state.compose(106, 30).expect("Go to frame");
+            let popup = state.hits.navigator_popup;
+            (popup.y..popup.bottom())
+                .flat_map(|y| {
+                    let start = usize::from(y) * usize::from(frame.width) + usize::from(popup.x);
+                    &frame.cells[start..start + usize::from(popup.width)]
+                })
+                .map(|cell| cell.symbol.as_str())
+                .collect::<String>()
+        };
+        state.handle_raw_events(vec![open()]);
+        let text = frame_text(&mut state);
+        assert!(text.contains("Go to"));
+        assert!(text.contains("alpha") && text.contains("zebra"));
+        assert_eq!(
+            text.contains("search agents and terminals"),
+            !search_on_open
+        );
+
+        if !search_on_open {
+            state.handle_raw_events(vec![plain(KeyCode::Char('z'))]);
+            assert!(frame_text(&mut state).contains("alpha"));
+            state.handle_raw_events(vec![plain(KeyCode::Char('/'))]);
+            assert!(!frame_text(&mut state).contains("search agents and terminals"));
+            state.handle_raw_events(vec![plain(KeyCode::Char('z'))]);
+        } else {
+            // Opening and typing can arrive in the same input batch, before any redraw.
+            state.handle_raw_events(vec![plain(KeyCode::Esc), plain(KeyCode::Esc)]);
+            state.handle_raw_events(vec![open(), plain(KeyCode::Char('z'))]);
+        }
+        let text = frame_text(&mut state);
+        assert!(
+            text.contains(" / z"),
+            "first character must appear in search"
+        );
+        assert!(!text.contains("alpha") && text.contains("zebra"));
+
+        state.handle_raw_events(vec![plain(KeyCode::Esc)]);
+        assert!(frame_text(&mut state).contains("Go to"));
+        state.handle_raw_events(vec![plain(KeyCode::Esc)]);
+        assert!(state.overlay.is_none());
+
+        state.handle_raw_events(vec![open()]);
+        if !search_on_open {
+            state.handle_raw_events(vec![plain(KeyCode::Char('/'))]);
+        }
+        state.handle_raw_events(vec![plain(KeyCode::Down)]);
+        let accepted = state.handle_raw_events(vec![plain(KeyCode::Enter)]);
+        assert!(state.overlay.is_none());
+        assert!(accepted.actions.iter().any(|action| matches!(
+            action,
+            ClientShellAction::Endpoint { request, .. } if matches!(
+                &request.method,
+                crate::api::schema::Method::PaneFocus(target) if target.pane_id == "pane_2"
+            )
+        )));
+    }
+}
+
+#[test]
 fn navigator_narrow_layout_and_long_search_stay_inside_the_popup() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snapshot()));

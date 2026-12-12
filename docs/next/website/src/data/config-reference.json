@@ -979,6 +979,12 @@
           "description": "Ask for a workspace name before interactive TUI creation."
         },
         {
+          "key": "ui.goto_search_on_open",
+          "type": "boolean",
+          "default": "false",
+          "description": "Open the Go to picker with search already focused. When false, press / in the picker to start searching."
+        },
+        {
           "key": "ui.pane_borders",
           "type": "enum",
           "default": "\"auto\"",

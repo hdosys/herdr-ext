@@ -297,6 +297,7 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 
 # Ask for a workspace name before interactive creation.
 # prompt_new_workspace_name = false
+# goto_search_on_open = false  # Focus search when opening the Go to picker
 
 # Draw borders around split panes.
 # "auto" draws them only for split panes, "always" also frames a lone pane
