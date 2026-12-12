@@ -631,7 +631,10 @@ try {
         "-DefinitionPath", $definitionPath
     ) -TimeoutSeconds 60
     $toolRoot = Join-Path $workingRoot "tool"
-    Expand-Archive -LiteralPath $archivePath -DestinationPath $toolRoot
+    # Extract the digest-verified archive without resolving an Archive module
+    # through the caller's PSModulePath (which may belong to another PS edition).
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $toolRoot)
     $makensis = Join-Path $toolRoot "nsis-$NsisVersion\makensis.exe"
     if (-not (Test-Path -LiteralPath $makensis -PathType Leaf)) {
         throw "Verified NSIS archive did not contain nsis-$NsisVersion\makensis.exe"

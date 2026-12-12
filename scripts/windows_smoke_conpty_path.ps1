@@ -21,7 +21,8 @@ New-Item -ItemType Directory -Force $fakeDir | Out-Null
 
 $fakeSource = Join-Path $fakeDir "fake_conpty.rs"
 $fakeDll = Join-Path $fakeDir "conpty.dll"
-@'
+try {
+    @'
 #![allow(non_snake_case)]
 
 use std::ffi::c_void;
@@ -55,7 +56,11 @@ pub extern "system" fn ResizePseudoConsole(_hpc: HANDLE, _size: COORD) -> HRESUL
 pub extern "system" fn ClosePseudoConsole(_hpc: HANDLE) {}
 '@ | Set-Content -NoNewline -Encoding utf8 $fakeSource
 
-Invoke-Checked rustc @("--crate-type", "cdylib", "--edition", "2021", $fakeSource, "-o", $fakeDll)
+    Invoke-Checked rustc @("--crate-type", "cdylib", "--edition", "2021", $fakeSource, "-o", $fakeDll)
+} catch {
+    Remove-Item -LiteralPath $fakeDir -Recurse -Force -ErrorAction SilentlyContinue
+    throw
+}
 
 $oldPath = $env:PATH
 $oldSession = $env:HERDR_SESSION
