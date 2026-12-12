@@ -523,8 +523,9 @@ configuration repository.
   `scripts/local_windows_installer.py`, the
   existing `justfile` recipe, and the Candidate procedure in `CONTRIBUTING.md`.
 
-- **Status: blocked. Exercise restored OpenCode roots in the native split
-  probe.** Start the existing adaptive-split acceptance from a persisted OpenCode
+- **Status: declined (historical verification waived, not passed). Exercise
+  restored OpenCode roots in the native split probe.** Start the existing
+  adaptive-split acceptance from a persisted OpenCode
   session after a Herdr restart, then create several direct children concurrently
   and assert the native panes. Evidence: the fresh managed-launch contract and all
   32 sequential asset tests first passed while a restored process exposed no
@@ -548,11 +549,15 @@ configuration repository.
   No checked-in isolated probe or passing acceptance record for the combined restored
   scenario was located.
 
-  Current disposition: worthwhile, still blocked at the native acceptance boundary,
+  The user will test the current Candidate manually. Do not recreate the historical
+  restored-root environment or count this as a pass. Existing test code and
+  applicable release gates are unchanged.
+
+  Historical disposition before waiver: blocked at the native acceptance boundary,
   not by missing provider authorization. The active OpenAI subscription is authorized,
   but no existing task-owned isolated restored-root probe was established that safely
   reuses its native authentication without changing live sessions or integration.
-  Completion requires that isolated boundary, a verified current loaded integration,
+  The original check required that isolated boundary, a verified current loaded integration,
   the persisted root identity and reachable attach endpoint, then concurrent direct
   children with observed session-to-pane mappings and complete-tab geometry. Main
   remains eligible for subdivision; it is not a permanently reserved half-width pane.
