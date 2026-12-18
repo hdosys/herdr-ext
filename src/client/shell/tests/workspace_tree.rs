@@ -156,6 +156,45 @@ fn workspace_tree_keys_respect_bindings_and_reach_non_pane_tasks() {
 }
 
 #[test]
+fn expanded_sidebar_drag_and_reopen_use_the_same_width_limit() {
+    for (settings, limit) in [
+        ("", 64),
+        ("[ui.sidebar]\nlayout = 'classic'", 64),
+        ("[ui]\nsidebar_max_width = 36", 36),
+        ("[ui]\nsidebar_max_width = 80", 80),
+        ("[ui]\nsidebar_min_width = 50\nsidebar_max_width = 30", 64),
+    ] {
+        let config: Config = toml::from_str(settings).unwrap();
+        let mut state = shell(&config);
+        state.compose(120, 30).unwrap();
+        let divider = state.hits.sidebar_divider;
+        assert_eq!(divider.x + 1, 26);
+        let mouse = |kind, column| {
+            RawInputEvent::Mouse(MouseEvent {
+                kind,
+                column,
+                row: divider.y + 2,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        state.handle_raw_events(vec![mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            divider.x,
+        )]);
+        let drag =
+            state.handle_raw_events(vec![mouse(MouseEventKind::Drag(MouseButton::Left), 95)]);
+        assert!(drag.resize && drag.repaint);
+        state.compose(120, 30).unwrap();
+        assert_eq!(state.hits.sidebar_divider.x + 1, limit);
+        let mut saved = ClientShellConfig::from_config(&config);
+        saved.preferences.sidebar_width = Some(96);
+        let initial = saved.initial_surface_size(120, 30);
+        assert_eq!(initial.cols, 120 - limit);
+        assert_eq!(initial, ClientShellState::new(saved).surface_size(120, 30));
+    }
+}
+
+#[test]
 fn workspace_tree_classic_opt_out_and_reload_preserve_split_and_preferences() {
     let classic: Config = toml::from_str("[ui.sidebar]\nlayout = 'classic'").unwrap();
     let mut state = shell(&classic);

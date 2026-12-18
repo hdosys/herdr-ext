@@ -321,6 +321,8 @@ pub struct ConfigReloadReport {
     pub diagnostics: Vec<String>,
 }
 
+pub(crate) const DEFAULT_SIDEBAR_BOUNDS: (u16, u16) = (18, 64);
+
 /// Validate `[ui]` sidebar bound configuration.
 ///
 /// Returns `Some((min, max))` when `min <= max`, `None` otherwise. The two
@@ -973,7 +975,7 @@ pub struct UiConfig {
     pub sidebar_width: u16,
     /// Minimum sidebar width (columns) when expanded. Default: 18.
     pub sidebar_min_width: u16,
-    /// Maximum sidebar width (columns) when expanded. Default: 36.
+    /// Maximum sidebar width (columns) when expanded. Default: 64.
     pub sidebar_max_width: u16,
     /// Start with the sidebar collapsed. Default: false.
     pub sidebar_start_collapsed: bool,
@@ -1238,8 +1240,8 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             sidebar_width: 26,
-            sidebar_min_width: 18,
-            sidebar_max_width: 36,
+            sidebar_min_width: DEFAULT_SIDEBAR_BOUNDS.0,
+            sidebar_max_width: DEFAULT_SIDEBAR_BOUNDS.1,
             sidebar_start_collapsed: false,
             sidebar_collapsed_mode: SidebarCollapsedModeConfig::Compact,
             mobile_width_threshold: DEFAULT_MOBILE_WIDTH_THRESHOLD,

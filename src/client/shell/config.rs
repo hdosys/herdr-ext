@@ -431,7 +431,7 @@ impl ClientShellConfig {
                 self.sidebar_min_width,
                 self.sidebar_max_width,
             )
-            .unwrap_or((18, 36));
+            .unwrap_or(crate::config::DEFAULT_SIDEBAR_BOUNDS);
             sidebar_width.clamp(min, max)
         }
         .min(cols.saturating_sub(1));
@@ -474,7 +474,7 @@ impl ClientShellConfig {
             .unwrap_or(self.sidebar_start_collapsed);
         let (min_width, max_width) =
             crate::config::validated_sidebar_bounds(self.sidebar_min_width, self.sidebar_max_width)
-                .unwrap_or((18, 36));
+                .unwrap_or(crate::config::DEFAULT_SIDEBAR_BOUNDS);
         let sidebar_width = self
             .preferences
             .sidebar_width

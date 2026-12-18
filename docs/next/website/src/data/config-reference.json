@@ -894,7 +894,7 @@
         {
           "key": "ui.sidebar_max_width",
           "type": "integer",
-          "default": "36",
+          "default": "64",
           "description": "Maximum sidebar width (columns) when expanded."
         },
         {

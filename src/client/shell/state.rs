@@ -1017,7 +1017,7 @@ impl ClientShellState {
             config.sidebar_min_width,
             config.sidebar_max_width,
         )
-        .unwrap_or((18, 36));
+        .unwrap_or(crate::config::DEFAULT_SIDEBAR_BOUNDS);
         let sidebar_width = preferences
             .sidebar_width
             .unwrap_or(config.sidebar_width)
