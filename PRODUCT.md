@@ -358,21 +358,37 @@ applies. Drag the divider to resize the expanded sidebar from 18 to 64 columns
 by default. Explicit `[ui]` settings `sidebar_min_width` and `sidebar_max_width`
 still take precedence. The client always leaves room for the terminal.
 
-Default tree rows use the theme's status colors for the entire title, including
-wrapped lines. `?` and bold text flag work that needs attention, `✓` marks an
-unseen completion, `●` (or `◐` in symbol mode) means working, `○` means idle
-and `·` means unknown. Idle and unknown titles use subdued text. The marks work
-without color or an icon font. Custom agent rows keep their own formatting.
+Project names align on the left. A named OpenCode tab heads its task, with the
+current activity below only when different. The plain three-row agent template
+(`state_icon`, optional `machine`, `workspace`; then `tab`; then `pane`) uses
+this same presentation without repeating the workspace. Other custom agent
+templates keep their formatting. Empty projects stay in order with less emphasis.
+Only real descendants have connecting lines. Task titles use the theme's status
+colors, including on wrapped lines. `?` flags work that needs attention,
+`✓` marks an unseen completion, `●` (or `◐` in symbol mode) means working, `○`
+means idle and `·` means unknown. No icon font is required.
 
-Click the arrow beside a workspace to fold its agents without changing focus.
+Click the count or arrow on the right to fold agents without changing focus.
 The folded header shows the highest-priority status beside the total number of
 agents and tasks in the current view. For example, `? 4` means at least one of
 four entries needs attention. In workspace navigation (default `Ctrl+B`,
-then `w`), use `↑`/`↓` to select a workspace, `Space` to fold or expand, and
-`Enter` to focus. `Page Up`, `Page Down`, `Home` and `End` scroll the tree without
-changing the selection. Configured bindings take precedence. To restore separate
+then `w`), use `↑`/`↓` to select a workspace, `Space` to fold its tasks, `t` on
+a parent to toggle its worktrees, and `Enter` to focus. `Page Up`, `Page Down`,
+`Home` and `End` scroll the tree without changing the selection. Configured
+bindings take precedence. To restore separate
 Spaces and Agents panels, set `layout = "classic"` under `[ui.sidebar]` and reload
 the client configuration. Removing the setting restores the tree.
+
+When a project has multiple linked workspaces and one parent, `Worktrees` counts
+the linked workspaces, not the agents or every Git checkout on disk. Quiet ones
+start grouped. Focus, a navigation preview, ongoing work, requests for input and
+unseen completions remain visible automatically. Click `Worktrees` to show all.
+An explicit collapse keeps the focused or previewed checkout visible and reports
+the group's highest-priority status. In the default and plain three-row tree
+layouts, a single agent without subtasks shares one entry with its branch.
+The task comes first when available, otherwise the branch appears just once.
+Click either line to focus the pane; right-click on the active machine for workspace
+actions. Additional agents and subtasks retain their own rows.
 
 With a matching server and the loaded OpenCode v32 integration, live tasks nest
 under the agent that started them. A direct child may have a pane. Deeper tasks

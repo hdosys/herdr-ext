@@ -222,6 +222,13 @@ real pane targets in display order. `tree/paint.rs` measures and draws rows with
 the same width budget. Wrapped lines share one hit target. A title, terminal OSC
 label, split destination or custom token is never proof of ancestry.
 
+`sidebar::grouped_entries` supplies the visible workspace order for tree rendering,
+navigation and drag targets. It uses resolved task status and the endpoint-qualified
+preview before hiding quiet linked checkouts. Explicit expansions belong to the
+client endpoint. Group summaries have no focus index. A combined checkout row
+retains its workspace identity for navigation and context menus and its real pane
+target for agent focus. Resolve shortcuts before clearing a retained preview.
+
 The OpenCode server plugin reports `parentID` edges for the selected root through
 `pane.report_metadata.agent_tasks`. Each sequenced report replaces the previous
 set with at most 64 parent-first tasks, including idle ancestors needed to connect

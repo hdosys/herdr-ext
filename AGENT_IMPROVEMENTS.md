@@ -20,6 +20,13 @@ configuration repository.
 
 ## Proposals
 
+- **Status: proposed. Exercise the reported row layout before judging sidebar changes.**
+  The default tree looked compact in the Windows console, but a three-row agent
+  template repeated the project name and the checkout directory. When the report
+  shows a different layout, reproduce just its relevant row tokens and one populated
+  project in a private console. Verify both folded and expanded views, without
+  copying personal configuration or launching other configured commands.
+
 - **Status: proposed. Reuse verified native inputs for small Candidate changes.**
   A width-only change missed the two-minute goal: 11m47s from first observation
   to handoff, including about five minutes for discovery, editing and restoring
