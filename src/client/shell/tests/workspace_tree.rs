@@ -70,10 +70,10 @@ fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
     let mut state = shell(&Config::default());
     let frame = state.compose(106, 20).unwrap();
     let rows = frame_rows(&frame);
-    assert!(rows[2].contains("▾ client-shell") && rows[2].contains("! 4"));
+    assert!(rows[2].contains("▾ client-shell") && rows[2].contains("? 4"));
     assert!(rows[3].contains("├─● Ship release"));
     assert!(rows[4].contains("│ └─● Check input"));
-    assert!(rows[5].contains("│   └─! Check keyboard"));
+    assert!(rows[5].contains("│   └─? Check keyboard"));
     assert!(rows[6].contains("bindings"));
     assert!(rows[7].contains("└─● Read logs"));
     assert!(state.hits.sidebar_section_divider.is_empty());
@@ -99,11 +99,48 @@ fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
     state.handle_input_bytes(b"w");
     state.handle_input_bytes(b" ");
     let folded = frame_rows(&state.compose(106, 20).unwrap());
-    assert!(folded[2].contains("▸ client-shell") && folded[2].contains("! 4"));
+    assert!(folded[2].contains("▸ client-shell") && folded[2].contains("? 4"));
     assert!(state.hits.agents.is_empty() && state.sidebar_agent_targets().is_empty());
     state.handle_input_bytes(b" ");
     state.compose(106, 20).unwrap();
     assert_eq!(state.hits.agents.len(), 4);
+}
+
+#[test]
+fn task_titles_follow_status_and_keep_focus_and_wrapped_attention_visible() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let mut snap = project();
+    snap.agents[2].agent_status = AgentStatus::Idle;
+    state.set_snapshot(Box::new(snap.clone()));
+    state.set_pane_surface(surface());
+    // Only the background child has an unseen completion.
+    snap.agents[0].agent_status = AgentStatus::Idle;
+    snap.agents[0].state_change_seq += 1;
+    state.set_snapshot(Box::new(snap));
+    state.config.palette = Palette::catppuccin();
+    let frame = state.compose(106, 20).unwrap();
+    let buffer = frame.to_ratatui_buffer().unwrap();
+    let cell = |text| &buffer[cell_symbol_position(&frame, state.hits.workspace_body, text)];
+    let palette = &state.config.palette;
+    assert_eq!(cell("Ship").bg, palette.active_row_bg);
+    assert_eq!(cell("Ship").fg, palette.yellow);
+    assert_eq!(cell("✓").fg, palette.teal);
+    assert_eq!(cell("Check input").fg, palette.teal);
+    assert_eq!(cell("Read logs").fg, palette.subtext0);
+    for text in ["Check keyboard", "bindings"] {
+        assert_eq!(cell(text).fg, palette.red);
+        assert!(cell(text)
+            .modifier
+            .contains(Modifier::BOLD | Modifier::ITALIC));
+    }
+
+    // A theme can use colors for small indicators that disappear as text.
+    state.config.palette = Palette::catppuccin_latte();
+    state.config.palette.red = state.config.palette.panel_bg;
+    let frame = state.compose(106, 20).unwrap();
+    let buffer = frame.to_ratatui_buffer().unwrap();
+    let pos = cell_symbol_position(&frame, state.hits.workspace_body, "Check keyboard");
+    assert_eq!(buffer[pos].fg, state.config.palette.text);
 }
 
 #[test]

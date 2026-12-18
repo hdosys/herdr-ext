@@ -1,5 +1,57 @@
 use super::*;
+use ratatui::style::Color;
 use unicode_segmentation::UnicodeSegmentation;
+
+// Keep the same single-cell cue on the task and on its collapsed workspace.
+fn task_mark(status: AgentStatus, config: &ClientShellConfig) -> &'static str {
+    match status {
+        AgentStatus::Blocked => "?",
+        AgentStatus::Done => "✓",
+        _ => status_icon(status, config.status_indicators),
+    }
+}
+
+fn task_color(status: AgentStatus, palette: &Palette, background: Color) -> Color {
+    const MIN_CONTRAST: f32 = 4.5;
+    let color = match status {
+        AgentStatus::Idle | AgentStatus::Unknown => palette.subtext0,
+        _ => status_color(status, palette),
+    };
+    // A hue suitable for a dot can be hard to read across a whole title,
+    // especially yellow on light themes. Leave terminal-indexed colors intact.
+    let background = if background == Color::Reset {
+        palette.panel_bg
+    } else {
+        background
+    };
+    let (Color::Rgb(r, g, b), Color::Rgb(br, bg, bb)) = (color, background) else {
+        return color;
+    };
+    let base = crate::ui::relative_luminance((br, bg, bb)) + 0.05;
+    let readable = |rgb| {
+        let ink = crate::ui::relative_luminance(rgb) + 0.05;
+        ink.max(base) >= MIN_CONTRAST * ink.min(base)
+    };
+    if readable((r, g, b)) {
+        return color;
+    }
+    // Preserve the hue on light backgrounds rather than turning a pale
+    // working title into the same gray as a quiet one.
+    if color != background {
+        let toward = if base >= MIN_CONTRAST * 0.05 {
+            (0, 0, 0)
+        } else {
+            (255, 255, 255)
+        };
+        for amount in [0.3, 0.55] {
+            let tint = crate::ui::mix_rgb((r, g, b), toward, amount);
+            if readable(tint) {
+                return Color::Rgb(tint.0, tint.1, tint.2);
+            }
+        }
+    }
+    palette.text
+}
 
 pub(super) fn chrome(
     buffer: &mut Buffer,
@@ -266,20 +318,21 @@ impl Row<'_> {
                             ws.workspace_id.clone(),
                         ));
                     }
-                    let total = if *status == AgentStatus::Blocked {
-                        format!("! {count}")
-                    } else if *status == AgentStatus::Done {
-                        format!("✓ {count}")
-                    } else {
-                        count.to_string()
-                    };
+                    let total =
+                        if *folded || matches!(status, AgentStatus::Blocked | AgentStatus::Done) {
+                            format!("{} {count}", task_mark(*status, config))
+                        } else {
+                            count.to_string()
+                        };
                     let tail = Rect::new(x, y, end - x, 1);
                     put_right_text(
                         buffer,
                         tail,
                         y,
                         &total,
-                        muted.fg(color).add_modifier(Modifier::BOLD),
+                        muted
+                            .fg(task_color(*status, palette, bg))
+                            .add_modifier(Modifier::BOLD),
                     );
                     right = right.saturating_sub(display_width(&total) + 1);
                 } else {
@@ -288,7 +341,7 @@ impl Row<'_> {
                         x,
                         y,
                         end.saturating_sub(x).min(1),
-                        status_icon(*status, config.status_indicators),
+                        task_mark(*status, config),
                         muted.fg(color),
                     );
                 }
@@ -397,8 +450,10 @@ impl Row<'_> {
                 label,
                 custom,
             } => {
-                let focused = active && node.pane.is_some_and(|agent| agent.focused);
-                if focused && state.selected_workspace_id.is_none() {
+                let focused = active
+                    && node.pane.is_some_and(|agent| agent.focused)
+                    && state.selected_workspace_id.is_none();
+                if focused {
                     buffer.set_style(rect, Style::default().bg(palette.active_row_bg));
                 }
                 let (levels, step) = guides(node, area.width);
@@ -464,34 +519,29 @@ impl Row<'_> {
                     }
                 } else {
                     let status = node.status();
-                    let glyph = match status {
-                        AgentStatus::Blocked => "!",
-                        AgentStatus::Done => "✓",
-                        _ => status_icon(status, config.status_indicators),
+                    let bg = if focused {
+                        palette.active_row_bg
+                    } else {
+                        palette.sidebar_bg
                     };
+                    let color = task_color(status, palette, bg);
+                    let mut style = Style::default().fg(color);
+                    if focused || status == AgentStatus::Blocked {
+                        style = style.add_modifier(Modifier::BOLD);
+                    }
                     put_text(
                         buffer,
                         icon_x,
                         y,
                         area.right().saturating_sub(icon_x).min(1),
-                        glyph,
-                        muted
-                            .fg(status_color(status, palette))
-                            .add_modifier(Modifier::BOLD),
+                        task_mark(status, config),
+                        style,
                     );
                     let start = icon_x + 2;
                     let width = area.right().saturating_sub(start);
-                    let style = if focused {
-                        Style::default()
-                            .fg(palette.text)
-                            .add_modifier(Modifier::BOLD)
-                    } else if node.pane.is_none() {
-                        Style::default()
-                            .fg(palette.subtext0)
-                            .add_modifier(Modifier::ITALIC)
-                    } else {
-                        Style::default().fg(palette.subtext0)
-                    };
+                    if node.pane.is_none() {
+                        style = style.add_modifier(Modifier::ITALIC);
+                    }
                     let mut rest = label.as_str();
                     for line in 0..area.height {
                         if line + 1 == area.height {
