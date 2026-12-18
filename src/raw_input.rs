@@ -193,6 +193,8 @@ fn events_from_framed_chunks(chunks: Vec<Vec<u8>>) -> Vec<RawInputEvent> {
 #[derive(Default)]
 pub(crate) struct RawInputByteFramer {
     buffer: Vec<u8>,
+    /// First untested terminator position within an open paste's payload.
+    paste_search_from: Option<usize>,
     discard_until: Option<ControlStringFamily>,
     discarded_tail_bytes: usize,
     // Keep the discarded prefix separate from continuation bytes awaiting validation.
@@ -453,10 +455,8 @@ impl RawInputByteFramer {
         }
     }
 
-    #[cfg(any(windows, test))]
-    pub(crate) fn has_pending_bracketed_paste(&self) -> bool {
-        self.buffer.starts_with(BRACKETED_PASTE_START)
-            && find_subsequence(&self.buffer, BRACKETED_PASTE_END).is_none()
+    fn has_pending_bracketed_paste(&self) -> bool {
+        self.paste_search_from.is_some()
     }
 
     pub(crate) fn flush_timeout(&mut self) -> Vec<Vec<u8>> {
@@ -549,9 +549,7 @@ impl RawInputByteFramer {
             return chunks;
         }
 
-        if self.buffer.starts_with(BRACKETED_PASTE_START)
-            && find_subsequence(&self.buffer, BRACKETED_PASTE_END).is_none()
-        {
+        if self.has_pending_bracketed_paste() {
             tracing::trace!(
                 len = self.buffer.len(),
                 "waiting for bracketed paste terminator"
@@ -874,7 +872,9 @@ impl RawInputByteFramer {
                 continue;
             }
 
-            let Some((event, consumed)) = extract_one_event(&self.buffer) else {
+            let Some((event, consumed)) =
+                extract_next_event(&self.buffer, &mut self.paste_search_from)
+            else {
                 break;
             };
             if matches!(event, RawInputEvent::HostDefaultColor { .. }) {
@@ -1017,16 +1017,30 @@ pub(crate) fn events_require_host_terminal_theme_query(events: &[RawInputEvent])
 }
 
 fn extract_one_event(buffer: &[u8]) -> Option<(RawInputEvent, usize)> {
+    extract_next_event(buffer, &mut None)
+}
+
+fn extract_next_event(
+    buffer: &[u8],
+    paste_search_from: &mut Option<usize>,
+) -> Option<(RawInputEvent, usize)> {
     if buffer.is_empty() {
         return None;
     }
 
-    if buffer.starts_with(BRACKETED_PASTE_START) {
-        let end = find_subsequence(buffer, BRACKETED_PASTE_END)?;
-        let content = std::str::from_utf8(&buffer[BRACKETED_PASTE_START.len()..end]).ok()?;
+    if let Some(payload) = buffer.strip_prefix(BRACKETED_PASTE_START) {
+        let start = paste_search_from.take().unwrap_or_default();
+        let Some(offset) = find_subsequence(&payload[start..], BRACKETED_PASTE_END) else {
+            // Windows can supply one character per record. Only a marker split
+            // across reads can still start inside the bytes we already saw.
+            *paste_search_from = Some(payload.len().saturating_sub(BRACKETED_PASTE_END.len() - 1));
+            return None;
+        };
+        let end = start + offset;
+        let content = std::str::from_utf8(&payload[..end]).ok()?;
         return Some((
             RawInputEvent::Paste(content.to_string()),
-            end + BRACKETED_PASTE_END.len(),
+            BRACKETED_PASTE_START.len() + end + BRACKETED_PASTE_END.len(),
         ));
     }
 
@@ -2813,6 +2827,33 @@ mod tests {
             panic!("expected paste");
         };
         assert_eq!(text, "hello");
+    }
+
+    #[test]
+    fn fragmented_bracketed_paste_keeps_only_the_split_marker_pending() {
+        let mut framer = RawInputFramer::for_host_input();
+        let text = "Grüße 🦀\r\n".repeat(6_000);
+        assert!(framer.push(BRACKETED_PASTE_START).is_empty());
+        for (index, byte) in text.as_bytes().iter().enumerate() {
+            assert!(framer.push(&[*byte]).is_empty());
+            assert!(framer.has_pending_bracketed_paste());
+            // Bound the next search without depending on machine speed.
+            let from = framer.byte_framer.paste_search_from.unwrap();
+            assert!(index + 1 - from < BRACKETED_PASTE_END.len());
+        }
+
+        assert!(framer.push(b"\x1b[201").is_empty());
+        assert!(framer.flush_timeout().is_empty());
+        let events = framer.push(b"~\x1b[200~next\x1b[201~x");
+        assert!(!framer.has_pending_bracketed_paste());
+        let [RawInputEvent::Paste(first), RawInputEvent::Paste(next), RawInputEvent::Key(key)] =
+            events.as_slice()
+        else {
+            panic!("expected two separate pastes followed by a key");
+        };
+        assert_eq!(first, &text);
+        assert_eq!(next, "next");
+        assert_eq!(key.code, KeyCode::Char('x'));
     }
 
     #[test]
