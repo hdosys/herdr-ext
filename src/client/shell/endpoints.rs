@@ -17,6 +17,8 @@ pub(crate) struct ClientShellEndpoint {
     /// Connection generation that produced `snapshot`. `None` is reserved for local tests.
     pub(crate) snapshot_generation: Option<u64>,
     pub(crate) agent_recency: HashMap<String, u64>,
+    /// An explicit expansion overrides the tree's grouping of multiple linked checkouts.
+    pub(super) expanded_worktrees: HashSet<String>,
     pub(super) agent_presentation: super::endpoint_agent_state::EndpointAgentPresentation,
     pub(crate) agent_view_projection: Option<ClientEndpointAgentViewProjection>,
     pending_agent_view_projection: Option<ClientEndpointAgentViewProjection>,
@@ -75,6 +77,9 @@ impl ClientShellState {
                 ),
                 snapshot: previous.and_then(|endpoint| endpoint.snapshot.clone()),
                 snapshot_generation: previous.and_then(|endpoint| endpoint.snapshot_generation),
+                expanded_worktrees: previous
+                    .map(|ep| ep.expanded_worktrees.clone())
+                    .unwrap_or_default(),
                 agent_recency: previous
                     .map(|endpoint| endpoint.agent_recency.clone())
                     .unwrap_or_default(),
@@ -134,6 +139,7 @@ impl ClientShellState {
             endpoint.snapshot_generation = None;
             endpoint.methods = None;
             endpoint.agent_recency.clear();
+            endpoint.expanded_worktrees.clear();
             endpoint.agent_presentation = Default::default();
             endpoint.agent_view_projection = None;
             endpoint.pending_agent_view_projection = None;
@@ -579,6 +585,7 @@ impl ClientShellState {
         if boot_changed {
             self.retire_endpoint_notifications(endpoint_id);
             self.folded_agents.remove(endpoint_id);
+            self.endpoints[index].expanded_worktrees.clear();
         } else if let Some(folds) = self.folded_agents.get_mut(endpoint_id) {
             let ids: HashSet<_> = snapshot
                 .workspaces
@@ -594,6 +601,9 @@ impl ClientShellState {
                 .endpoint_agents
                 .retain(|(_, ep, _)| ep != endpoint_id);
             self.hits.agent_folds.retain(|(_, ep, _)| ep != endpoint_id);
+            self.hits
+                .worktree_folds
+                .retain(|(_, ep, _)| ep != endpoint_id);
             self.hits
                 .workspaces
                 .retain(|hit| &hit.endpoint_id != endpoint_id);
@@ -771,6 +781,7 @@ pub(super) fn local_endpoint() -> ClientShellEndpoint {
         snapshot: None,
         snapshot_generation: None,
         agent_recency: HashMap::new(),
+        expanded_worktrees: HashSet::new(),
         agent_presentation: Default::default(),
         agent_view_projection: None,
         pending_agent_view_projection: None,

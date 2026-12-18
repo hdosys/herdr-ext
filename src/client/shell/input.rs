@@ -781,8 +781,12 @@ impl ClientShellState {
         }
         if matches!(
             code,
-            KeyCode::Char(' ') | KeyCode::Home | KeyCode::End | KeyCode::PageUp | KeyCode::PageDown
-        ) && self.tree_key(key)
+            KeyCode::Char(' ' | 't')
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::PageUp
+                | KeyCode::PageDown
+        ) && self.tree_key(key, outcome)
         {
             outcome.repaint = true;
             return;

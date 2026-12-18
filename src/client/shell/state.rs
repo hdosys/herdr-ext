@@ -88,6 +88,7 @@ pub(super) enum ClientMobileTarget {
 #[derive(Default)]
 pub(super) struct ShellHitMap {
     pub(super) agent_folds: Vec<(Rect, ClientEndpointId, String)>,
+    pub(super) worktree_folds: Vec<(Rect, ClientEndpointId, String)>,
     pub(super) machines: Vec<MachineHit>,
     pub(super) workspaces: Vec<WorkspaceHit>,
     pub(super) workspace_body: Rect,
@@ -996,11 +997,20 @@ pub(super) fn release_notes_state(
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct WorkspaceEntry {
     pub(super) index: usize,
     pub(super) indented: bool,
     pub(super) last_child: bool,
+    pub(super) group: Option<WorktreeGroup>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct WorktreeGroup {
+    pub(super) count: usize,
+    pub(super) folded: bool,
+    pub(super) status: crate::api::schema::AgentStatus,
+    pub(super) single_parent: bool,
 }
 
 impl ClientShellState {
@@ -1178,11 +1188,68 @@ impl ClientShellState {
     }
 
     pub(super) fn group_is_collapsed(&self, endpoint_id: &ClientEndpointId, key: &str) -> bool {
-        self.collapsed_groups_for_endpoint(endpoint_id)
+        if self
+            .collapsed_groups_for_endpoint(endpoint_id)
             .is_some_and(|groups| groups.contains(key))
+        {
+            return true;
+        }
+        if !self.tree_active() {
+            return false;
+        }
+        let Some(snapshot) = self
+            .endpoints
+            .iter()
+            .find(|ep| &ep.endpoint_id == endpoint_id)
+            .and_then(|ep| ep.snapshot.as_deref())
+        else {
+            return false;
+        };
+        self.displayed_entries(endpoint_id, snapshot)
+            .iter()
+            .any(|e| {
+                e.group.is_some_and(|group| group.folded)
+                    && snapshot.workspaces[e.index]
+                        .worktree
+                        .as_ref()
+                        .is_some_and(|w| w.key == key)
+            })
+    }
+
+    pub(super) fn displayed_entries(
+        &self,
+        endpoint: &ClientEndpointId,
+        snapshot: &ClientShellSnapshot,
+    ) -> Vec<WorkspaceEntry> {
+        let expanded = self
+            .endpoints
+            .iter()
+            .find(|ep| &ep.endpoint_id == endpoint)
+            .filter(|_| self.tree_active())
+            .map(|ep| &ep.expanded_worktrees);
+        sidebar::grouped_entries(
+            snapshot,
+            self.collapsed_groups_for_endpoint(endpoint)
+                .unwrap_or(&HashSet::new()),
+            expanded,
+        )
     }
 
     pub(super) fn toggle_collapsed_group(&mut self, endpoint_id: &ClientEndpointId, key: String) {
+        let expand = self.group_is_collapsed(endpoint_id, &key);
+        if self.tree_active() {
+            if let Some(ep) = self
+                .endpoints
+                .iter_mut()
+                .find(|ep| &ep.endpoint_id == endpoint_id)
+            {
+                if expand {
+                    ep.expanded_worktrees.insert(key.clone());
+                } else {
+                    ep.expanded_worktrees.remove(&key);
+                }
+            }
+        }
         let groups = if endpoint_id.is_local() {
             &mut self.collapsed_groups
         } else {
@@ -1190,7 +1257,9 @@ impl ClientShellState {
                 .entry(endpoint_id.clone())
                 .or_default()
         };
-        if !groups.remove(&key) {
+        if expand {
+            groups.remove(&key);
+        } else {
             groups.insert(key);
         }
     }
@@ -1199,15 +1268,10 @@ impl ClientShellState {
         &self,
         snapshot: &ClientShellSnapshot,
     ) -> Vec<WorkspaceEntry> {
-        let empty_collapsed_groups = HashSet::new();
         if self.mobile_layout_active() {
-            render::workspace_entries(snapshot, &empty_collapsed_groups)
+            render::workspace_entries(snapshot, &HashSet::new())
         } else {
-            render::workspace_entries(
-                snapshot,
-                self.collapsed_groups_for_endpoint(&self.active_endpoint_id)
-                    .unwrap_or(&empty_collapsed_groups),
-            )
+            self.displayed_entries(&self.active_endpoint_id, snapshot)
         }
     }
 

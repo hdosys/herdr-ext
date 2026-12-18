@@ -137,7 +137,12 @@ impl ClientShellState {
                         .snapshot
                         .as_deref()
                         .map_or_else(Vec::new, |snapshot| {
-                            render::workspace_entries(snapshot, &HashSet::new())
+                            let entries = if self.tree_active() {
+                                self.displayed_entries(&endpoint.endpoint_id, snapshot)
+                            } else {
+                                render::workspace_entries(snapshot, &HashSet::new())
+                            };
+                            entries
                                 .into_iter()
                                 .filter_map(|entry| {
                                     snapshot.workspaces.get(entry.index).map(|workspace| {

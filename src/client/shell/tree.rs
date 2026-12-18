@@ -7,6 +7,16 @@ use crate::protocol::{endpoint::BranchTask, ClientShellAgent};
 
 mod paint;
 
+// In the tree, project and machine names are already headers. A plain
+// identity row followed by task labels belongs under that header, not in a
+// second copy of it. Styled tokens and other user-defined content stay intact.
+fn is_project_task_layout(rows: &[Vec<crate::config::AgentSidebarToken>]) -> bool {
+    use crate::config::AgentSidebarToken::*;
+    matches!(rows, [header, tab, pane]
+        if matches!(header.as_slice(), [StateIcon, Workspace] | [StateIcon, Machine, Workspace])
+        && tab.as_slice() == [Tab] && pane.as_slice() == [Pane])
+}
+
 struct Agent<'a> {
     pane: Option<&'a ClientShellAgent>,
     task: Option<&'a BranchTask>,
@@ -217,17 +227,6 @@ fn groups<'a>(
             }
         }
     }
-    for group in groups.values_mut() {
-        let mut has_next_root = false;
-        for row in group.iter_mut().rev() {
-            if row.depth == 0 {
-                row.last = !has_next_root;
-                has_next_root = true;
-            } else if has_next_root {
-                row.rails |= 1;
-            }
-        }
-    }
     groups
 }
 
@@ -268,7 +267,11 @@ impl ClientShellState {
         }
     }
 
-    pub(super) fn tree_key(&mut self, key: &crate::input::TerminalKey) -> bool {
+    pub(super) fn tree_key(
+        &mut self,
+        key: &crate::input::TerminalKey,
+        outcome: &mut ClientShellInput,
+    ) -> bool {
         if !self.tree_active()
             || !key.modifiers.is_empty()
             || !tree_key_available(&self.config.keybinds, key)
@@ -282,6 +285,34 @@ impl ClientShellState {
             .map_or(1, |s| s.viewport_rows.saturating_sub(1).max(1));
         let limit = self.hits.workspace_max_scroll;
         match key.code {
+            KeyCode::Char('t') => {
+                let Some(target) = self
+                    .navigate_workspace_id
+                    .clone()
+                    .filter(|target| self.navigation_target_valid(target))
+                else {
+                    return false;
+                };
+                let Some(key) = self
+                    .endpoints
+                    .iter()
+                    .find(|ep| ep.endpoint_id == target.endpoint_id)
+                    .and_then(|ep| ep.snapshot.as_deref())
+                    .and_then(|snapshot| {
+                        let index = snapshot
+                            .workspaces
+                            .iter()
+                            .position(|ws| ws.workspace_id == target.workspace_id)?;
+                        sidebar::parent_group_key(snapshot, index)
+                    })
+                else {
+                    return false;
+                };
+                self.toggle_collapsed_group(&target.endpoint_id, key);
+                self.reveal_navigation_workspace = true;
+                self.persist_chrome_preferences(outcome);
+                return true;
+            }
             KeyCode::Char(' ') => {
                 if let Some(target) = self
                     .navigate_workspace_id
@@ -327,7 +358,6 @@ impl ClientShellState {
         );
         let groups = groups(&self.endpoints, &self.active_endpoint_id, ranked);
         let mut targets = Vec::new();
-        let empty = HashSet::new();
         for index in order {
             let ep = &self.endpoints[index];
             let Some(snapshot) = ep.snapshot.as_deref() else {
@@ -339,10 +369,7 @@ impl ClientShellState {
             {
                 continue;
             }
-            let collapsed = self
-                .collapsed_groups_for_endpoint(&ep.endpoint_id)
-                .unwrap_or(&empty);
-            for entry in sidebar::workspace_entries(snapshot, collapsed) {
+            for entry in self.displayed_entries(&ep.endpoint_id, snapshot) {
                 let id = snapshot.workspaces[entry.index].workspace_id.as_str();
                 if self
                     .folded_agents
@@ -384,18 +411,27 @@ pub(super) fn tree_key_available(
         && crate::input::resolve_prefix_binding(&bindings.keybinds, key).is_none()
 }
 
+impl WorktreeGroup {
+    fn has_row(&self, agents: usize) -> bool {
+        self.single_parent && (self.count > 1 || agents > 0)
+    }
+}
+
 enum Item<'a> {
     Machine,
+    Worktrees(WorktreeGroup),
     Workspace {
         entry: WorkspaceEntry,
         status: AgentStatus,
         count: usize,
         folded: bool,
+        focused_task: bool,
         tokens: Option<Vec<Vec<crate::ui::ResolvedToken>>>,
     },
     Agent {
         node: Agent<'a>,
         label: String,
+        detail: Option<&'a str>,
         custom: Option<agent_sidebar::AgentRow>,
     },
 }
@@ -462,7 +498,7 @@ fn rows<'a>(
             .collect();
         let collapsed = endpoint_sidebar::collapsed_groups_for_endpoint(state, &ep.endpoint_id)
             .unwrap_or(&empty);
-        for entry in sidebar::workspace_entries(snapshot, collapsed) {
+        for entry in sidebar::grouped_entries(snapshot, collapsed, Some(&ep.expanded_worktrees)) {
             let workspace = &snapshot.workspaces[entry.index];
             let id = workspace.workspace_id.as_str();
             let agents = groups.remove(&(index, id)).unwrap_or_default();
@@ -470,15 +506,35 @@ fn rows<'a>(
                 .folded_agents
                 .get(&ep.endpoint_id)
                 .is_some_and(|set| set.contains(id));
-            let mut status = sidebar::displayed_workspace_status(snapshot, workspace, collapsed);
+            let summary = entry.group.filter(|g| g.has_row(agents.len()));
+            let mut focused_task = false;
+            let mut status = workspace.agent_status;
+            if let Some(group) = entry.group.filter(|g| g.folded && summary.is_none()) {
+                if status_priority(group.status) > status_priority(status) {
+                    status = group.status;
+                }
+            }
             for agent in &agents {
+                focused_task |= agent.pane.is_some_and(|p| p.focused);
                 if status_priority(agent.status()) > status_priority(status) {
                     status = agent.status();
                 }
             }
             let indent = u16::from(machines) * 2;
             let tokens = (config.spaces.rows != default_spaces.rows).then(|| {
-                sidebar::workspace_rows(workspace, status, entry.indented, &config.spaces)
+                let mut lines =
+                    sidebar::workspace_rows(workspace, status, entry.indented, &config.spaces);
+                // A plain leading state icon belongs to the right-hand summary.
+                // Do not touch explicitly styled icons or other custom tokens.
+                if let Some(line) = lines.first_mut() {
+                    use crate::ui::ResolvedTokenKind::{StateIcon, Workspace};
+                    if matches!(line.as_slice(), [icon, name, ..] if matches!(icon.kind, StateIcon)
+                        && icon.style == Default::default() && matches!(name.kind, Workspace(_)))
+                    {
+                        line.remove(0);
+                    }
+                }
+                lines
             });
             rows.push(Row {
                 endpoint: ep,
@@ -489,23 +545,28 @@ fn rows<'a>(
                     status,
                     count: agents.len(),
                     folded,
+                    focused_task: !folded && focused_task,
                     tokens,
                 },
             });
-            if folded {
-                continue;
-            }
-            for node in agents {
+            let visible = if folded { Vec::new() } else { agents };
+            for node in visible {
                 let mut custom = None;
+                let mut detail = None;
                 let label = if let Some(agent) = node.pane {
                     let pane = panes.get(agent.pane_id.as_str()).copied();
                     let tab = tabs.get(agent.tab_id.as_str()).copied();
-                    let named_tab = tab.filter(|t| t.custom_label).map(|t| t.label.as_str());
+                    let named_tab = tab
+                        .filter(|t| t.custom_label)
+                        .map(|t| t.label.trim())
+                        .filter(|name| !name.is_empty() && *name != workspace.label);
                     let kind = agent
                         .agent
                         .as_deref()
                         .and_then(crate::detect::parse_agent_label);
-                    if config.agents.rows_for_agent(kind) != &default_agents.rows {
+                    let configured = config.agents.rows_for_agent(kind);
+                    let compact = is_project_task_layout(configured);
+                    if !compact && configured != &default_agents.rows {
                         let mut row = agent_sidebar::configured_agent_row(
                             agent,
                             workspace,
@@ -533,22 +594,43 @@ fn rows<'a>(
                         .and_then(|title| title.strip_prefix("OC | "))
                         .map(str::trim)
                         .filter(|title| !title.is_empty());
+                    let distinct = |title: &&str| !title.is_empty() && *title != workspace.label;
                     let task = agent
                         .title
                         .as_deref()
-                        .or_else(|| node.task.map(|task| task.title.as_str()));
+                        .map(str::trim)
+                        .filter(distinct)
+                        .or_else(|| node.task.map(|task| task.title.as_str()))
+                        .filter(distinct);
+                    let pane_title = pane
+                        .and_then(|p| p.label.as_deref())
+                        .map(str::trim)
+                        .filter(distinct);
                     let label = task
-                        .or(agent.display_agent.as_deref())
-                        .or_else(|| pane.and_then(|p| p.label.as_deref()))
-                        .or(session_title)
+                        .or(agent.display_agent.as_deref().filter(distinct))
+                        .or(pane_title)
+                        .or(session_title.filter(distinct))
                         .or(agent.name.as_deref())
                         .or(named_tab)
                         .or(agent.agent.as_deref())
                         .or(agent.terminal_title_stripped.as_deref())
                         .unwrap_or(node.target);
-                    if let Some(tab) = named_tab
-                        .filter(|name| task.is_none() && session_title.is_none() && *name != label)
-                    {
+                    // A shared tab describes the root, never its launched children.
+                    let task_header = node.depth == 0
+                        && (compact
+                            || (custom.is_none() && agent.agent.as_deref() == Some("opencode")));
+                    if let Some(tab) = named_tab.filter(|_| task_header) {
+                        detail = task
+                            .or(pane_title)
+                            .or(session_title.filter(distinct))
+                            .filter(|text| *text != tab);
+                        tab.to_owned()
+                    } else if let Some(tab) = named_tab.filter(|name| {
+                        node.depth == 0
+                            && task.is_none()
+                            && session_title.is_none()
+                            && *name != label
+                    }) {
                         format!("{label} · {tab}")
                     } else {
                         label.to_owned()
@@ -560,12 +642,21 @@ fn rows<'a>(
                 rows.push(Row {
                     endpoint: ep,
                     workspace: Some(workspace),
-                    indent: indent + u16::from(entry.indented) * 2,
+                    indent: indent + u16::from(entry.indented) * 4,
                     item: Item::Agent {
                         node,
                         label,
+                        detail,
                         custom,
                     },
+                });
+            }
+            if let Some(summary) = summary {
+                rows.push(Row {
+                    endpoint: ep,
+                    workspace: Some(workspace),
+                    indent,
+                    item: Item::Worktrees(summary),
                 });
             }
         }
@@ -607,8 +698,10 @@ pub(super) fn render(
         .map(
             |(i, row)| match (&row.item, rows.get(i + 1).map(|next| &next.item)) {
                 (Item::Machine, _) => 0,
-                (_, Some(Item::Workspace { entry, .. })) if !entry.indented => {
-                    config.spaces.row_gap
+                (previous, Some(Item::Workspace { entry, .. })) if !entry.indented => {
+                    let separate = matches!(previous, Item::Agent { .. } | Item::Worktrees(_))
+                        || matches!(previous, Item::Workspace { entry, .. } if entry.indented);
+                    config.spaces.row_gap.max(u16::from(separate))
                 }
                 (Item::Agent { .. }, Some(Item::Agent { .. })) => config.agents.row_gap,
                 _ => 0,
@@ -677,18 +770,22 @@ pub(super) fn render(
     hits.workspace_scroll_metrics = Some(metrics);
     if let Some(Row {
         workspace: Some(ws),
-        item: Item::Agent { node, .. },
+        item: item @ (Item::Agent { .. } | Item::Worktrees(_)),
         ..
     }) = rows.get(*state.workspace_scroll)
     {
+        let depth = match item {
+            Item::Agent { node, .. } => node.depth,
+            _ => 0,
+        };
         let parent = rows[..*state.workspace_scroll]
             .iter()
             .rev()
-            .take(64)
+            .take(if depth == 0 { 0 } else { 64 })
             .find_map(|row| match &row.item {
                 Item::Agent {
                     node: other, label, ..
-                } if other.depth < node.depth => Some(label.as_str()),
+                } if other.depth < depth => Some(label.as_str()),
                 _ => None,
             });
         let scope = match parent {

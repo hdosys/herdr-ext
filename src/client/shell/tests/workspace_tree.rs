@@ -70,12 +70,12 @@ fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
     let mut state = shell(&Config::default());
     let frame = state.compose(106, 20).unwrap();
     let rows = frame_rows(&frame);
-    assert!(rows[2].contains("▾ client-shell") && rows[2].contains("? 4"));
-    assert!(rows[3].contains("├─● Ship release"));
-    assert!(rows[4].contains("│ └─● Check input"));
-    assert!(rows[5].contains("│   └─? Check keyboard"));
+    assert!(rows[2].starts_with(" client-shell") && rows[2].contains("? 4 ▾"));
+    assert!(rows[3].starts_with("   ● Ship release"));
+    assert!(rows[4].starts_with("   └─● Check input"));
+    assert!(rows[5].starts_with("     └─? Check keyboard"));
     assert!(rows[6].contains("bindings"));
-    assert!(rows[7].contains("└─● Read logs"));
+    assert!(rows[7].starts_with("   ● Read logs"));
     assert!(state.hits.sidebar_section_divider.is_empty());
     let hit = state.hits.agents[2].0;
     assert_eq!(hit.height, 2);
@@ -99,11 +99,142 @@ fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
     state.handle_input_bytes(b"w");
     state.handle_input_bytes(b" ");
     let folded = frame_rows(&state.compose(106, 20).unwrap());
-    assert!(folded[2].contains("▸ client-shell") && folded[2].contains("? 4"));
+    assert!(folded[2].starts_with(" client-shell") && folded[2].contains("? 4 ▸"));
     assert!(state.hits.agents.is_empty() && state.sidebar_agent_targets().is_empty());
     state.handle_input_bytes(b" ");
     state.compose(106, 20).unwrap();
     assert_eq!(state.hits.agents.len(), 4);
+}
+
+#[test]
+fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace() {
+    let cfg: Config = toml::from_str(
+        r#"
+        [ui]
+        status_indicators = 'symbols'
+        sidebar_width = 42
+        [ui.sidebar.agents]
+        rows = [['state_icon', 'machine', 'workspace'], ['tab'], ['pane']]
+        [ui.sidebar.spaces]
+        rows = [['state_icon', 'workspace', 'git_status']]
+    "#,
+    )
+    .unwrap();
+    let mut snap = project();
+    snap.agent_branches.clear();
+    snap.agents.retain(|a| a.pane_id == "pane_1");
+    snap.agents[0].title = Some("Measure cold loads".into());
+    snap.workspaces[0].label = "tools".into();
+    snap.workspaces[0].git_ahead_behind = Some((2, 0));
+    snap.tabs[0].label = "Performance".into();
+    snap.tabs[0].custom_label = true;
+    let empty = ClientShellWorkspace {
+        workspace_id: "ws_2".into(),
+        label: "archive".into(),
+        git_ahead_behind: None,
+        focused: false,
+        ..snap.workspaces[0].clone()
+    };
+    snap.workspaces.push(empty);
+    let mut state = shell(&cfg);
+    state.set_snapshot(Box::new(snap.clone()));
+    let frame = state.compose(120, 25).unwrap();
+    let rows = frame_rows(&frame);
+    assert!(rows[2].starts_with(" tools ↑2") && rows[2].contains("◐ 1 ▾"));
+    assert!(rows[3].starts_with("   ◐ Performance"));
+    assert!(rows[4].starts_with("     Measure cold loads"));
+    assert!(rows[5].starts_with(&" ".repeat(41)) && rows[6].starts_with(" archive"));
+    let pane = state.hits.agents[0].0;
+    assert_eq!(pane.height, 2);
+    let click = |x, y| {
+        RawInputEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    let focus = state.handle_raw_events(vec![click(8, pane.bottom() - 1)]);
+    assert!(
+        matches!(focus.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, crate::api::schema::Method::PaneFocus(p) if p.pane_id == "pane_1"))
+    );
+    let fold = state.hits.agent_folds[0].0;
+    assert_eq!(fold.right(), state.hits.sidebar_divider.x);
+    let folded = state.handle_raw_events(vec![click(fold.x + 2, fold.y)]);
+    assert!(folded.repaint && folded.actions.is_empty());
+    state.compose(120, 25).unwrap();
+    assert!(state.hits.agents.is_empty());
+    state.handle_raw_events(vec![click(fold.right() - 1, fold.y)]);
+    snap.agents[0].title = Some("Performance".into());
+    state.set_snapshot(Box::new(snap));
+    let frame = state.compose(120, 25).unwrap();
+    assert_eq!(state.hits.agents[0].0.height, 1);
+    assert!(frame_rows(&frame)[3].starts_with("   ◐ Performance"));
+}
+
+#[test]
+fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target() {
+    let mut snap = project();
+    snap.agent_branches.clear();
+    snap.workspaces[0].worktree = Some(ClientShellWorktree {
+        key: "repo".into(),
+        label: "repo".into(),
+        is_linked_worktree: false,
+    });
+    for (number, name, status) in [
+        (2, "waiting", AgentStatus::Blocked),
+        (3, "quiet", AgentStatus::Idle),
+    ] {
+        let mut ws = snap.workspaces[0].clone();
+        ws.number = number;
+        ws.workspace_id = format!("ws_{number}");
+        ws.focused = false;
+        ws.worktree.as_mut().unwrap().is_linked_worktree = true;
+        ws.branch = Some(format!("worktree/{name}"));
+        let agent = snap
+            .agents
+            .iter_mut()
+            .find(|a| a.pane_id == format!("pane_{number}"))
+            .unwrap();
+        agent.workspace_id = ws.workspace_id.clone();
+        agent.agent_status = status;
+        snap.workspaces.push(ws);
+    }
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snap));
+    state.set_pane_surface(surface());
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(rows[4].starts_with("   Worktrees") && rows[4].contains("? 2 ▸"));
+    assert!(rows[5].contains("waiting") && !rows.iter().any(|r| r.contains("quiet")));
+    assert_eq!(state.hits.workspaces.len(), 2);
+    assert_eq!(state.sidebar_agent_targets().len(), 2);
+    let hit = state.hits.worktree_folds[0].0;
+    let expand = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 5,
+        row: hit.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    assert!(expand.repaint && expand.actions.is_empty() && expand.requests.is_empty());
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(rows[4].contains("? 2 ▾") && rows.iter().any(|r| r.contains("quiet")));
+    assert_eq!(state.hits.workspaces.len(), 3);
+    assert_eq!(state.sidebar_agent_targets().len(), 3);
+    state.handle_input_bytes(b"\x02");
+    state.handle_input_bytes(b"w");
+    let collapse = state.handle_input_bytes(b"t");
+    assert!(collapse.repaint && collapse.actions.is_empty());
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(rows[4].contains("? 2 ▸"));
+    assert_eq!(state.hits.workspaces.len(), 1);
+    assert_eq!(state.sidebar_agent_targets().len(), 1);
+    state.handle_input_bytes(b"t");
+    state.handle_input_bytes(b"\x1b[B");
+    assert_eq!(
+        state.navigate_workspace_id.as_ref().unwrap().workspace_id,
+        "ws_2"
+    );
 }
 
 #[test]

@@ -186,13 +186,16 @@ fn split_title(label: &str, width: u16) -> (&str, &str) {
 impl Row<'_> {
     pub(super) fn height(&self, width: u16) -> u16 {
         match &self.item {
-            Item::Machine => 1,
+            Item::Machine | Item::Worktrees(_) => 1,
             Item::Workspace { tokens, .. } => {
                 tokens.as_ref().map_or(1, |rows| rows.len().max(1) as u16)
             }
             Item::Agent {
                 custom: Some(row), ..
             } => row.rows.len().max(1) as u16,
+            Item::Agent {
+                detail: Some(_), ..
+            } => 2,
             Item::Agent { node, label, .. } => {
                 let inner = width.saturating_sub(self.indent);
                 let (levels, step) = guides(node, inner);
@@ -251,11 +254,54 @@ impl Row<'_> {
                 });
                 return;
             }
+            Item::Worktrees(group) => {
+                let Some(repo) = self.workspace.and_then(|ws| ws.worktree.as_ref()) else {
+                    return;
+                };
+                let x = area.x + 3;
+                let width = area.right().saturating_sub(x);
+                let marker = if group.folded { "▸" } else { "▾" };
+                let total = if matches!(
+                    group.status,
+                    AgentStatus::Working | AgentStatus::Blocked | AgentStatus::Done
+                ) {
+                    format!(
+                        "{} {} {marker}",
+                        task_mark(group.status, config),
+                        group.count
+                    )
+                } else {
+                    format!("{} {marker}", group.count)
+                };
+                let label_width = width.saturating_sub(display_width(&total) + 1);
+                let style =
+                    Style::default().fg(task_color(AgentStatus::Idle, palette, palette.sidebar_bg));
+                put_text(
+                    buffer,
+                    x,
+                    y,
+                    label_width,
+                    &crate::ui::truncate_end("Worktrees", label_width.into()),
+                    style,
+                );
+                put_right_text(
+                    buffer,
+                    Rect::new(x, y, width, 1),
+                    y,
+                    &total,
+                    style.fg(task_color(group.status, palette, palette.sidebar_bg)),
+                );
+                // Cached rows also exclude cross-machine drag destinations.
+                // The input handler checks online status before toggling.
+                hits.worktree_folds
+                    .push((rect, ep.endpoint_id.clone(), repo.key.clone()));
+            }
             Item::Workspace {
                 entry,
                 status,
                 count,
                 folded,
+                focused_task,
                 tokens,
             } => {
                 let (Some(ws), Some(snapshot)) = (self.workspace, ep.snapshot.as_deref()) else {
@@ -271,7 +317,7 @@ impl Row<'_> {
                     sidebar::workspace_selection_background(palette)
                 } else if dragged {
                     palette.surface1
-                } else if focused {
+                } else if focused && !*focused_task {
                     sidebar::workspace_active_background(
                         palette,
                         state.selected_workspace_id.is_some(),
@@ -280,22 +326,32 @@ impl Row<'_> {
                     palette.sidebar_bg
                 };
                 buffer.set_style(rect, Style::default().bg(bg));
+                // Keep one small project cue while the task itself owns the
+                // focus band. Do not join the two rows into one solid block.
+                if focused && *focused_task && state.selected_workspace_id.is_none() {
+                    buffer.set_style(
+                        Rect::new(area.x, y, 1, 1),
+                        Style::default().bg(palette.active_row_bg),
+                    );
+                }
                 let empty = HashSet::new();
                 let groups =
                     endpoint_sidebar::collapsed_groups_for_endpoint(state, &ep.endpoint_id)
                         .unwrap_or(&empty);
-                let group_toggle = sidebar::render_parent_group_toggle(
-                    buffer,
-                    rect,
-                    snapshot,
-                    entry.index,
-                    groups,
-                    palette,
-                );
+                let group_toggle = entry.group.filter(|g| !g.has_row(*count)).and_then(|_| {
+                    sidebar::render_parent_group_toggle(
+                        buffer,
+                        rect,
+                        snapshot,
+                        entry.index,
+                        groups,
+                        palette,
+                    )
+                });
                 let end = rect
                     .right()
                     .saturating_sub(u16::from(group_toggle.is_some()));
-                let color = status_color(*status, palette);
+                let color = task_color(*status, palette, bg);
                 let mut x = area.x + 1;
                 if entry.indented {
                     x = render::put_segment(
@@ -303,57 +359,73 @@ impl Row<'_> {
                         x,
                         y,
                         end,
-                        if entry.last_child { "└─" } else { "├─" },
+                        if entry.last_child {
+                            "  └─"
+                        } else {
+                            "  ├─"
+                        },
                         muted,
                     );
                 }
                 let mut right = end;
+                let busy = matches!(
+                    status,
+                    AgentStatus::Blocked | AgentStatus::Done | AgentStatus::Working
+                );
                 if *count > 0 && end.saturating_sub(x) >= 5 {
-                    let marker = if *folded { "▸" } else { "▾" };
-                    put_text(buffer, x, y, 1, marker, muted.fg(palette.accent));
+                    let mut total = if *folded || busy {
+                        format!("{} {count}", task_mark(*status, config))
+                    } else {
+                        count.to_string()
+                    };
+                    if group_toggle.is_none() {
+                        total.push_str(if *folded { " ▸" } else { " ▾" });
+                    } else {
+                        total.push(' ');
+                    }
+                    let budget = end.saturating_sub(x + 2);
+                    let hit_width = display_width(&total).min(budget);
+                    let hit = Rect::new(end - hit_width, y, hit_width, 1);
+                    put_right_text(
+                        buffer,
+                        hit,
+                        y,
+                        &total,
+                        Style::default().fg(color).add_modifier(Modifier::BOLD),
+                    );
                     if ep.status == ClientEndpointStatus::Online {
                         hits.agent_folds.push((
-                            Rect::new(x, y, 1, 1),
+                            hit,
                             ep.endpoint_id.clone(),
                             ws.workspace_id.clone(),
                         ));
                     }
-                    let total =
-                        if *folded || matches!(status, AgentStatus::Blocked | AgentStatus::Done) {
-                            format!("{} {count}", task_mark(*status, config))
-                        } else {
-                            count.to_string()
-                        };
-                    let tail = Rect::new(x, y, end - x, 1);
-                    put_right_text(
-                        buffer,
-                        tail,
-                        y,
-                        &total,
-                        muted
-                            .fg(task_color(*status, palette, bg))
-                            .add_modifier(Modifier::BOLD),
-                    );
-                    right = right.saturating_sub(display_width(&total) + 1);
-                } else {
+                    right = hit.x.saturating_sub(1);
+                } else if busy && end.saturating_sub(x) >= 3 {
                     put_text(
                         buffer,
-                        x,
+                        end - 1,
                         y,
-                        end.saturating_sub(x).min(1),
+                        1,
                         task_mark(*status, config),
                         muted.fg(color),
                     );
+                    right = end.saturating_sub(2);
                 }
-                x = x.saturating_add(2);
                 let width = right.saturating_sub(x);
-                let name = Style::default()
-                    .fg(if focused {
+                let quiet = *count == 0 && !busy && !focused && !selected && entry.group.is_none();
+                let name = if quiet {
+                    Style::default().fg(task_color(AgentStatus::Idle, palette, bg))
+                } else {
+                    let ink = if *status == AgentStatus::Blocked && *count == 0 {
+                        color
+                    } else if focused {
                         palette.accent
                     } else {
                         palette.text
-                    })
-                    .add_modifier(Modifier::BOLD);
+                    };
+                    Style::default().fg(ink).add_modifier(Modifier::BOLD)
+                };
                 if tokens.is_none() {
                     let label = if entry.indented && !ws.custom_label {
                         ws.branch
@@ -448,6 +520,7 @@ impl Row<'_> {
             Item::Agent {
                 node,
                 label,
+                detail,
                 custom,
             } => {
                 let focused = active
@@ -472,7 +545,8 @@ impl Row<'_> {
                     }
                 }
                 let x = area.x + 1;
-                for i in 0..area.height {
+                // Draw branches only for real descendants, never between peers.
+                for i in 0..if node.depth > 0 { area.height } else { 0 } {
                     let edge = match (i == 0, node.last) {
                         (true, false) => '├',
                         (true, true) => '└',
@@ -505,7 +579,13 @@ impl Row<'_> {
                     // A user-defined root row already supplies its own identity
                     // and spacing. Give it the same text budget as Classic.
                     let start = if node.depth == 0 && !node.has_children {
-                        rect.x
+                        if self.workspace.is_some_and(|ws| {
+                            ws.worktree.as_ref().is_some_and(|w| w.is_linked_worktree)
+                        }) {
+                            area.x
+                        } else {
+                            rect.x
+                        }
                     } else {
                         icon_x
                     };
@@ -526,7 +606,7 @@ impl Row<'_> {
                     };
                     let color = task_color(status, palette, bg);
                     let mut style = Style::default().fg(color);
-                    if focused || status == AgentStatus::Blocked {
+                    if focused || status == AgentStatus::Blocked || detail.is_some() {
                         style = style.add_modifier(Modifier::BOLD);
                     }
                     put_text(
@@ -539,12 +619,18 @@ impl Row<'_> {
                     );
                     let start = icon_x + 2;
                     let width = area.right().saturating_sub(start);
+                    if detail.is_some()
+                        && matches!(status, AgentStatus::Idle | AgentStatus::Unknown)
+                    {
+                        style = style.fg(palette.text);
+                    }
                     if node.pane.is_none() {
                         style = style.add_modifier(Modifier::ITALIC);
                     }
                     let mut rest = label.as_str();
-                    for line in 0..area.height {
-                        if line + 1 == area.height {
+                    let title_height = if detail.is_some() { 1 } else { area.height };
+                    for line in 0..title_height {
+                        if line + 1 == title_height {
                             put_text(
                                 buffer,
                                 start,
@@ -558,6 +644,17 @@ impl Row<'_> {
                             put_text(buffer, start, y + line, width, text, style);
                             rest = next;
                         }
+                    }
+                    if let Some(detail) = detail.filter(|_| area.height > 1) {
+                        let secondary = task_color(AgentStatus::Idle, palette, bg);
+                        put_text(
+                            buffer,
+                            start,
+                            y + 1,
+                            width,
+                            &crate::ui::truncate_end(detail, width.into()),
+                            Style::default().fg(secondary),
+                        );
                     }
                 }
                 if ep.status == ClientEndpointStatus::Online {

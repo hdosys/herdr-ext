@@ -464,6 +464,17 @@ pub(crate) fn workspace_entries(
     snapshot: &ClientShellSnapshot,
     collapsed_groups: &HashSet<String>,
 ) -> Vec<WorkspaceEntry> {
+    grouped_entries(snapshot, collapsed_groups, None)
+}
+
+/// A tree can summarize linked checkouts. Classic only applies explicit folds.
+/// Keep membership, order and visibility identical for drawing and navigation.
+pub(in crate::client::shell) fn grouped_entries(
+    snapshot: &ClientShellSnapshot,
+    collapsed_groups: &HashSet<String>,
+    expanded: Option<&HashSet<String>>,
+) -> Vec<WorkspaceEntry> {
+    use crate::api::schema::AgentStatus;
     let mut members = HashMap::<&str, Vec<usize>>::new();
     for (index, workspace) in snapshot.workspaces.iter().enumerate() {
         if let Some(worktree) = &workspace.worktree {
@@ -497,8 +508,7 @@ pub(crate) fn workspace_entries(
         else {
             entries.push(WorkspaceEntry {
                 index,
-                indented: false,
-                last_child: false,
+                ..Default::default()
             });
             continue;
         };
@@ -508,57 +518,69 @@ pub(crate) fn workspace_entries(
         let Some(group_members) = members.get(worktree.key.as_str()) else {
             continue;
         };
-        for parent in group_members.iter().copied().filter(|member| {
+        let linked = |member: &usize| {
             snapshot.workspaces[*member]
                 .worktree
                 .as_ref()
-                .is_some_and(|worktree| !worktree.is_linked_worktree)
-        }) {
-            entries.push(WorkspaceEntry {
-                index: parent,
-                indented: false,
-                last_child: false,
-            });
-        }
-        if collapsed_groups.contains(&worktree.key) {
-            if let Some(active) = group_members.iter().copied().find(|member| {
-                let workspace = &snapshot.workspaces[*member];
-                workspace.focused
-                    && workspace
-                        .worktree
-                        .as_ref()
-                        .is_some_and(|worktree| worktree.is_linked_worktree)
-            }) {
-                entries.push(WorkspaceEntry {
-                    index: active,
-                    indented: true,
-                    last_child: true,
-                });
-            }
-            continue;
-        }
-        let children = group_members
+                .is_some_and(|w| w.is_linked_worktree)
+        };
+        let mut children = group_members
             .iter()
             .copied()
-            .filter(|member| {
-                snapshot.workspaces[*member]
-                    .worktree
-                    .as_ref()
-                    .is_some_and(|worktree| worktree.is_linked_worktree)
-            })
+            .filter(linked)
             .collect::<Vec<_>>();
+        let count = children.len();
+        let explicit = collapsed_groups.contains(&worktree.key);
+        // A shared repository can have several independent parent workspaces.
+        // Never pick one of those as the owner of the other parents' children.
+        let single_parent = group_members.len() == count + 1;
+        let folded = explicit
+            || expanded
+                .is_some_and(|open| single_parent && count > 1 && !open.contains(&worktree.key));
+        let group = expanded.map(|_| WorktreeGroup {
+            count,
+            folded,
+            status: children
+                .iter()
+                .map(|&i| snapshot.workspaces[i].agent_status)
+                .max_by_key(|s| status_priority(*s))
+                .unwrap_or(AgentStatus::Unknown),
+            single_parent,
+        });
+        for parent in group_members.iter().copied().filter(|i| !linked(i)) {
+            entries.push(WorkspaceEntry {
+                index: parent,
+                group,
+                ..Default::default()
+            });
+        }
+        if folded {
+            children.retain(|&i| {
+                let ws = &snapshot.workspaces[i];
+                ws.focused
+                    || (!explicit
+                        && matches!(
+                            ws.agent_status,
+                            AgentStatus::Working | AgentStatus::Blocked | AgentStatus::Done
+                        ))
+            });
+        }
         for (child_index, child) in children.iter().enumerate() {
             entries.push(WorkspaceEntry {
                 index: *child,
                 indented: true,
                 last_child: child_index + 1 == children.len(),
+                group: None,
             });
         }
     }
     entries
 }
 
-fn parent_group_key(snapshot: &ClientShellSnapshot, index: usize) -> Option<String> {
+pub(in crate::client::shell) fn parent_group_key(
+    snapshot: &ClientShellSnapshot,
+    index: usize,
+) -> Option<String> {
     let workspace = snapshot.workspaces.get(index)?;
     let worktree = workspace.worktree.as_ref()?;
     if worktree.is_linked_worktree {

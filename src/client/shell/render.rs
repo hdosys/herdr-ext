@@ -118,6 +118,9 @@ pub(super) fn render_mode_bar(
                     if available(KeyCode::Char(' ')) {
                         segments.extend([("space".to_owned(), key), (" fold  ".to_owned(), base)]);
                     }
+                    if bar.width >= 95 && available(KeyCode::Char('t')) {
+                        segments.extend([("t".to_owned(), key), (" worktrees  ".to_owned(), base)]);
+                    }
                     if available(KeyCode::PageUp) && available(KeyCode::PageDown) {
                         segments
                             .extend([("PgUp/Dn".to_owned(), key), (" scroll  ".to_owned(), base)]);
@@ -358,6 +361,7 @@ pub(super) fn render_shell(
         hits.agents.clear();
         hits.endpoint_agents.clear();
         hits.agent_folds.clear();
+        hits.worktree_folds.clear();
         hits.tab_scroll_left = Rect::default();
         hits.tab_scroll_right = Rect::default();
         hits.new_tab = Rect::default();
