@@ -20,6 +20,15 @@ configuration repository.
 
 ## Proposals
 
+- **Status: proposed. Identify surviving build descendants before changing timeouts.**
+  Windows Candidate finished package validation, native startup and its own cleanup
+  in 128 seconds, but the outer job still reached its 288-second deadline. A focused
+  test run finished in 64 seconds with the same symptom; the warm run exited normally
+  in four seconds. Capture the executable names and exit state of remaining owned
+  children once at the job boundary on the next occurrence. Use that evidence to
+  correct the responsible build step, without weakening process containment or
+  rebuilding an already verified package just to diagnose the wait.
+
 - **Status: done. Validate the complete native toolchain before a cold build.**
   Restart-feature delivery encountered absent source files, an absent pinned Rust
   toolchain, an empty Zig package cache and MSVC 14.52 headers requiring a newer

@@ -92,6 +92,15 @@ The [changelog](https://github.com/hdosys/herdr-ext/blob/master/CHANGELOG.md) re
 
 ### Current development candidate
 
+The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/96dc626197e2f7b2bf7b46515118d8d373e19268) shows agents and live OpenCode tasks under their workspace by default, even with an existing config. Click the workspace arrow to fold the list without losing its count or attention indicator. With the default bindings, press `Ctrl+B`, then `w`, select a workspace with `↑`/`↓` and press `Space` to fold or expand it. `Page Up`, `Page Down`, `Home` and `End` scroll the tree.
+
+For nested tasks, use the matching Herdr server, run `herdr integration install opencode` from this build and start new OpenCode processes. Reinstall even if an earlier candidate already reports v32. Clicking a task without its own pane focuses the nearest ancestor with a pane. To return to separate Spaces and Agents panels, set the following in the client config and reload it:
+
+```toml
+[ui.sidebar]
+layout = "classic"
+```
+
 These upstream fixes are in [development](https://github.com/hdosys/herdr-ext/commit/cd4537121ecee94010ea9dae292a16777d34c1ef), not in a published Herdr Extended release:
 
 - [Slow clients](https://github.com/herdrdev/herdr/issues/5471) keep only the latest pending screen state. If reliable messages exceed the per-client limit, the server disconnects that client.

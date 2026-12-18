@@ -345,6 +345,30 @@ tests remain the detailed implementation truth.
   are present, without interrupting healthy remote views or changing restored
   selection.
 
+## Workspace and agent tree (development candidate)
+
+The expanded desktop sidebar defaults to `tree`, including for existing configs
+without a layout setting. It lists agents under their workspace across tabs and
+adds a machine level only for multiple machines. Grouped order stays stable as
+statuses change. Priority and sorted agent views can reorder whole machines and
+the agents within each workspace. The compact rail and mobile switcher are unchanged.
+
+Click the arrow beside a workspace to fold its agents without changing focus.
+The count includes the agents and tasks in the current view even when folded. `!` signals
+blocked work and `✓` signals completion. In workspace navigation (default `Ctrl+B`,
+then `w`), use `↑`/`↓` to select a workspace, `Space` to fold or expand, and
+`Enter` to focus. `Page Up`, `Page Down`, `Home` and `End` scroll the tree without
+changing the selection. Configured bindings take precedence. To restore separate
+Spaces and Agents panels, set `layout = "classic"` under `[ui.sidebar]` and reload
+the client configuration. Removing the setting restores the tree.
+
+With a matching server and the loaded OpenCode v32 integration, live tasks nest
+under the agent that started them. A direct child may have a pane. Deeper tasks
+need no extra terminals: clicking one focuses the nearest ancestor with a verified
+pane, and only real panes take agent shortcut positions. The tree does not infer
+relationships from names or tab layout. Without ancestry data agents remain
+workspace peers. This is a live view, not a history of completed tasks.
+
 ## Agent context and controlled exit (development candidate)
 
 Herdr supplies per-agent building blocks for external workflows, not a personal
@@ -383,7 +407,7 @@ shortcut policy belong to the external workflow. The former native
 
 The controls require development build `2026.12.09.1031Z`, source
 `e1085132e210e751c1876a72c4a9c14e768d8e63`, or a descendant, and loaded OpenCode
-integration version 31. Reloading Herdr configuration does not replace a running
+integration version 31 or later. Reloading Herdr configuration does not replace a running
 binary or hot-load an OpenCode plugin. Initial activation is user-controlled.
 Inspect `herdr integration status` before installation: status/install/removal use
 nonempty `OPENCODE_CONFIG_DIR`, then `XDG_CONFIG_HOME/opencode`, then the existing
@@ -393,8 +417,10 @@ selects Herdr configuration only, not the OpenCode integration directory.
 For Herdr Sandbox provisioning, prepare the host before transferring its agent
 configuration: activate the intended host runtime, inspect the selected OpenCode
 integration directory, and use that runtime's `herdr integration install opencode`
-when its managed integration needs updating. Require `opencode: current (v31)`
-before transferring the configuration and before starting new OpenCode processes.
+when its managed integration needs updating. For the tree candidate, require
+`opencode: current (v32)` before transferring the configuration and starting new
+OpenCode processes. If an earlier candidate already installed v32, reinstall from
+the intended build: status checks the migration version, not the exact file contents.
 Pulling the personal workflow repository alone does not update ignored managed
 integration copies. The Sandbox's missing-integration installation preserves
 existing states, including outdated copies; it is not an upgrade of transferred

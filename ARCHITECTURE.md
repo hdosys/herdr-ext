@@ -213,6 +213,27 @@ behavior; code and tests remain the detailed implementation truth.
   with an advancing sequence when it returns. Process-exit and explicit hook-clear
   suppression remain fail closed, so a stale or replaced session cannot resurrect.
 
+## Workspace and agent tree (development source)
+
+The client owns layout selection, folded workspace IDs scoped to each machine,
+and the shared scroll position. `src/client/shell/tree.rs` groups the existing
+agent view by endpoint and workspace, preserving worktree grouping and keeping
+real pane targets in display order. `tree/paint.rs` measures and draws rows with
+the same width budget. Wrapped lines share one hit target. A title, terminal OSC
+label, split destination or custom token is never proof of ancestry.
+
+The OpenCode server plugin reports `parentID` edges for the selected root through
+`pane.report_metadata.agent_tasks`. Each sequenced report replaces the previous
+set with at most 64 parent-first tasks, including idle ancestors needed to connect
+live work. An empty set clears it. Missed selection reads and unconfirmed deliveries
+are reconciled on subsequent confirmed activity, not by a background poller.
+The server checks terminal and selected session, rejects ambiguous ownership before
+view filtering and keeps a pane link only for the matching workspace and session.
+`AgentInfo.tasks` exposes the validated relationships. Optional JSON
+`ShellSnapshot.agent_branches` uses relative parent indices, not session IDs;
+the generation-1 binary snapshot remains unchanged. A missing branch leaves
+ordinary workspace and agent navigation available.
+
 ## Agent context and controlled exit
 
 Personal restart orchestration lives outside Herdr. The CLI provides bounded
