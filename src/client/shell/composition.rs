@@ -133,6 +133,7 @@ impl ClientShellState {
             None,
             self.endpoint_error.as_deref(),
             false,
+            self.tree_active(),
             &self.config.keybinds,
             &self.config.palette,
         );
@@ -330,6 +331,7 @@ impl ClientShellState {
                 self.copy_mode.as_ref(),
                 self.endpoint_error.as_deref(),
                 snapshot.update_available.is_some(),
+                self.tree_active(),
                 &self.config.keybinds,
                 &self.config.palette,
             )

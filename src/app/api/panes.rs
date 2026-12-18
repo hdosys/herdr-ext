@@ -2530,6 +2530,98 @@ mod tests {
         response.error.code
     }
 
+    #[test]
+    fn workspace_tree_accepts_only_live_unique_parents_and_matching_child_panes() {
+        use crate::api::schema::{AgentTask, AgentTaskReport, PaneAgentState};
+        let (mut app, root) = app_with_test_workspace();
+        let first = app.state.workspaces[0].tabs[0].root_pane;
+        let second = app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+        let child = app.state.workspaces[0].test_split(ratatui::layout::Direction::Horizontal);
+        app.state.ensure_test_terminals();
+        let child_pane = app.public_pane_id(0, child).unwrap();
+        let select = |app: &mut App, pane, session: &str| {
+            let id = app.state.workspaces[0].terminal_id(pane).unwrap().clone();
+            let terminal = app.state.terminals.get_mut(&id).unwrap();
+            terminal.set_detected_state(Some(Agent::OpenCode), AgentState::Idle);
+            terminal
+                .set_agent_session_ref_for_session_start(
+                    "herdr:opencode".into(),
+                    "opencode".into(),
+                    crate::agent_resume::AgentSessionRef::id(session),
+                    None,
+                    Some("select".into()),
+                )
+                .unwrap();
+            id.as_str().to_owned()
+        };
+        let terminal = select(&mut app, first, "first");
+        let other = select(&mut app, second, "second");
+        select(&mut app, child, "worker");
+        let report = |pane, terminal: &str, session: &str, seq| PaneReportMetadataParams {
+            source: "herdr:opencode:tasks".into(),
+            agent: Some("opencode".into()),
+            applies_to_source: Some("herdr:opencode".into()),
+            title: None,
+            seq: Some(seq),
+            agent_tasks: Some(AgentTaskReport {
+                terminal_id: terminal.into(),
+                session_id: session.into(),
+                tasks: vec![
+                    AgentTask {
+                        session_id: "worker".into(),
+                        parent_session_id: session.into(),
+                        pane_id: Some(child_pane.clone()),
+                        title: "Read logs".into(),
+                        state: PaneAgentState::Working,
+                    },
+                    AgentTask {
+                        session_id: format!("nested-{session}"),
+                        parent_session_id: "worker".into(),
+                        pane_id: None,
+                        title: "Check errors".into(),
+                        state: PaneAgentState::Blocked,
+                    },
+                ],
+            }),
+            ..metadata_params(pane)
+        };
+        for invalid in [
+            report(root.clone(), &other, "first", 8),
+            report(root.clone(), &terminal, "old", 8),
+        ] {
+            let response = app.handle_pane_report_metadata("stale".into(), invalid);
+            assert_eq!(metadata_error_code(&response), "stale_agent_tasks");
+        }
+        let mut bad = report(root.clone(), &terminal, "first", 8);
+        bad.agent_tasks.as_mut().unwrap().tasks.reverse();
+        let response = app.handle_pane_report_metadata("invalid".into(), bad);
+        assert_eq!(metadata_error_code(&response), "invalid_agent_tasks");
+        let send = |app: &mut App, params| {
+            let response = app.handle_pane_report_metadata("tasks".into(), params);
+            let _: SuccessResponse = serde_json::from_str(&response).unwrap();
+        };
+        send(&mut app, report(root.clone(), &terminal, "first", 1));
+        let tasks = app.agent_info(0, first).unwrap().tasks;
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].pane_id.as_deref(), Some(child_pane.as_str()));
+        select(&mut app, child, "unrelated");
+        assert!(app.agent_info(0, first).unwrap().tasks[0].pane_id.is_none());
+        let rival = app.public_pane_id(0, second).unwrap();
+        send(&mut app, report(rival.clone(), &other, "second", 1));
+        assert!(app
+            .collect_agent_infos()
+            .iter()
+            .all(|agent| agent.tasks.is_empty()));
+        assert!(app.agent_info(0, first).unwrap().tasks.is_empty());
+        let mut clear = report(rival.clone(), &other, "second", 2);
+        clear.agent_tasks.as_mut().unwrap().tasks.clear();
+        send(&mut app, clear);
+        send(&mut app, report(rival, &other, "second", 1));
+        assert_eq!(app.agent_info(0, first).unwrap().tasks.len(), 2);
+        select(&mut app, first, "replacement");
+        assert!(app.agent_info(0, first).unwrap().tasks.is_empty());
+    }
+
     #[tokio::test]
     async fn api_pane_send_keys_accepts_control_navigation_chords() {
         let (mut app, pane_id, mut rx) = app_with_send_key_runtime(4);

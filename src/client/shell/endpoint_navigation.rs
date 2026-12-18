@@ -35,6 +35,9 @@ impl ClientShellState {
         press: ClientWorkspacePress,
         outcome: &mut ClientShellInput,
     ) {
+        if self.tree_active() && !self.endpoint_is_online(&press.endpoint_id) {
+            return;
+        }
         self.focus_or_activate(
             press.endpoint_id,
             ClientEndpointFocusTarget::Workspace(press.workspace_id),
@@ -92,6 +95,9 @@ impl ClientShellState {
         else {
             return false;
         };
+        if self.tree_active() && !self.endpoint_is_online(&endpoint_id) {
+            return true;
+        }
         self.focus_or_activate(
             endpoint_id,
             ClientEndpointFocusTarget::Pane(pane_id),

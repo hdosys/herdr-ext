@@ -99,11 +99,12 @@ pub(super) fn chrome(
     );
 }
 
-// Keep the last few edges when the panel narrows. One rail takes two cells,
-// never a whole level of whitespace on both sides of the actual task text.
-fn indent_depth(node: &Agent<'_>, width: u16) -> usize {
-    node.depth
-        .min(usize::from(width.saturating_sub(14) / 2).clamp(1, 4))
+// Keep four distinct levels even at the default minimum width. Compress the
+// rails before giving up title space; mark a deeper path rather than flatten it.
+fn guides(node: &Agent<'_>, width: u16) -> (usize, u16) {
+    let step = if width >= 22 { 2 } else { 1 };
+    let levels = usize::from(width.saturating_sub(12) / step).clamp(1, 4);
+    (node.depth.min(levels), step)
 }
 
 fn title_lines(label: &str, width: u16) -> (&str, &str) {
@@ -115,7 +116,7 @@ fn title_lines(label: &str, width: u16) -> (&str, &str) {
     let mut split = 0;
     let mut word = None;
     for (i, glyph) in label.grapheme_indices(true) {
-        if glyph.trim().is_empty() && used * 2 >= width {
+        if glyph.trim().is_empty() && used > 0 {
             word = Some(i);
         }
         used += glyph.width();
@@ -124,9 +125,7 @@ fn title_lines(label: &str, width: u16) -> (&str, &str) {
         }
         split = i + glyph.len();
     }
-    if let Some(i) =
-        word.filter(|i| label[*i..].trim_start().width() <= width || label[split..].width() > width)
-    {
+    if let Some(i) = word {
         split = i;
     }
     (label[..split].trim_end(), label[split..].trim_start())
@@ -136,16 +135,16 @@ impl Row<'_> {
     pub(super) fn height(&self, width: u16) -> u16 {
         match &self.item {
             Item::Machine => 1,
-            Item::Workspace { tokens, .. } => tokens.len().max(1) as u16,
+            Item::Workspace { tokens, .. } => {
+                tokens.as_ref().map_or(1, |rows| rows.len().max(1) as u16)
+            }
             Item::Agent {
                 custom: Some(row), ..
             } => row.rows.len().max(1) as u16,
             Item::Agent { node, label, .. } => {
-                let available = width.saturating_sub(
-                    self.indent
-                        + 5
-                        + indent_depth(node, width.saturating_sub(self.indent)) as u16 * 2,
-                );
+                let inner = width.saturating_sub(self.indent);
+                let (levels, step) = guides(node, inner);
+                let available = inner.saturating_sub(3 + step * (levels as u16 + 1));
                 1 + u16::from(display_width(label) > available && available > 0)
             }
         }
@@ -250,13 +249,17 @@ impl Row<'_> {
                 if *count > 0 && end.saturating_sub(x) >= 5 {
                     let marker = if *folded { "▸" } else { "▾" };
                     put_text(buffer, x, y, 1, marker, muted.fg(palette.accent));
-                    hits.agent_folds.push((
-                        Rect::new(x, y, 1, 1),
-                        ep.endpoint_id.clone(),
-                        ws.workspace_id.clone(),
-                    ));
+                    if ep.status == ClientEndpointStatus::Online {
+                        hits.agent_folds.push((
+                            Rect::new(x, y, 1, 1),
+                            ep.endpoint_id.clone(),
+                            ws.workspace_id.clone(),
+                        ));
+                    }
                     let total = if *status == AgentStatus::Blocked {
-                        format!("!{count}")
+                        format!("! {count}")
+                    } else if *status == AgentStatus::Done {
+                        format!("✓ {count}")
                     } else {
                         count.to_string()
                     };
@@ -288,7 +291,7 @@ impl Row<'_> {
                         palette.text
                     })
                     .add_modifier(Modifier::BOLD);
-                if tokens.is_empty() {
+                if tokens.is_none() {
                     let label = if entry.indented && !ws.custom_label {
                         ws.branch
                             .as_deref()
@@ -305,13 +308,32 @@ impl Row<'_> {
                         &crate::ui::truncate_end(label, width.into()),
                         name,
                     );
+                    let git = ws
+                        .git_ahead_behind
+                        .map(|(ahead, behind)| {
+                            let mut text = String::new();
+                            if ahead > 0 {
+                                text.push_str(&format!("↑{ahead}"));
+                            }
+                            if behind > 0 {
+                                text.push_str(&format!("↓{behind}"));
+                            }
+                            text
+                        })
+                        .unwrap_or_default();
+                    let remaining = width.saturating_sub(display_width(label));
+                    let git_width = if git.is_empty() {
+                        0
+                    } else {
+                        display_width(&git) + 1
+                    };
                     if let Some(branch) = ws
                         .branch
                         .as_deref()
                         .filter(|b| !entry.indented && *b != label)
                     {
                         let used = display_width(label);
-                        if width.saturating_sub(used) >= display_width(branch).saturating_add(3) {
+                        if remaining >= display_width(branch).saturating_add(3 + git_width) {
                             put_text(
                                 buffer,
                                 x + used,
@@ -322,7 +344,10 @@ impl Row<'_> {
                             );
                         }
                     }
-                } else {
+                    if git_width > 0 && remaining >= git_width && !entry.indented {
+                        put_right_text(buffer, Rect::new(x, y, width, 1), y, &git, muted);
+                    }
+                } else if let Some(tokens) = tokens {
                     for (i, line) in tokens.iter().take(rect.height.into()).enumerate() {
                         let spans = crate::ui::resolved_token_spans(
                             line,
@@ -347,13 +372,15 @@ impl Row<'_> {
                         }
                     }
                 }
-                hits.workspaces.push(WorkspaceHit {
-                    rect,
-                    endpoint_id: ep.endpoint_id.clone(),
-                    workspace_id: ws.workspace_id.clone(),
-                    indented: entry.indented,
-                    group_toggle,
-                });
+                if ep.status == ClientEndpointStatus::Online {
+                    hits.workspaces.push(WorkspaceHit {
+                        rect,
+                        endpoint_id: ep.endpoint_id.clone(),
+                        workspace_id: ws.workspace_id.clone(),
+                        indented: entry.indented,
+                        group_toggle,
+                    });
+                }
             }
             Item::Agent {
                 node,
@@ -364,41 +391,63 @@ impl Row<'_> {
                 if focused && state.selected_workspace_id.is_none() {
                     buffer.set_style(rect, Style::default().bg(palette.active_row_bg));
                 }
-                let levels = indent_depth(node, area.width);
+                let (levels, step) = guides(node, area.width);
                 let skip = node.depth - levels;
                 let mut prefix = String::new();
                 for level in skip..node.depth {
-                    prefix.push_str(if level == skip && skip > 0 {
-                        "… "
+                    prefix.push(if level == skip && skip > 0 {
+                        '…'
                     } else if node.rails & (1u64 << level) != 0 {
-                        "│ "
+                        '│'
                     } else {
-                        "  "
+                        ' '
                     });
+                    if step == 2 {
+                        prefix.push(' ');
+                    }
                 }
                 let x = area.x + 1;
                 for i in 0..area.height {
                     let edge = match (i == 0, node.last) {
-                        (true, false) => "├─",
-                        (true, true) => "└─",
-                        (false, false) => "│ ",
-                        (false, true) => "  ",
+                        (true, false) => '├',
+                        (true, true) => '└',
+                        (false, false) => '│',
+                        (false, true) => ' ',
+                    };
+                    let dash = if step == 1 {
+                        ""
+                    } else if i == 0 {
+                        "─"
+                    } else {
+                        " "
+                    };
+                    let next = if i > 0 && node.has_children {
+                        "│"
+                    } else {
+                        ""
                     };
                     put_text(
                         buffer,
                         x,
                         y + i,
                         area.width.saturating_sub(1),
-                        &format!("{prefix}{edge}"),
+                        &format!("{prefix}{edge}{dash}{next}"),
                         muted,
                     );
                 }
-                let icon_x = x + levels as u16 * 2 + 2;
+                let icon_x = x + (levels as u16 + 1) * step;
                 if let Some(custom) = custom {
-                    if icon_x < area.right() {
+                    // A user-defined root row already supplies its own identity
+                    // and spacing. Give it the same text budget as Classic.
+                    let start = if node.depth == 0 && !node.has_children {
+                        rect.x
+                    } else {
+                        icon_x
+                    };
+                    if start < area.right() {
                         agent_sidebar::render_agent_row(
                             buffer,
-                            Rect::new(icon_x, y, area.right() - icon_x, area.height),
+                            Rect::new(start, y, area.right() - start, area.height),
                             custom,
                             config,
                         );
@@ -457,11 +506,16 @@ impl Row<'_> {
                         }
                     }
                 }
-                if state.endpoints.len() == 1 {
-                    hits.agents.push((rect, node.target.into()));
-                } else {
-                    hits.endpoint_agents
-                        .push((rect, ep.endpoint_id.clone(), node.target.into()));
+                if ep.status == ClientEndpointStatus::Online {
+                    if state.endpoints.len() == 1 {
+                        hits.agents.push((rect, node.target.into()));
+                    } else {
+                        hits.endpoint_agents.push((
+                            rect,
+                            ep.endpoint_id.clone(),
+                            node.target.into(),
+                        ));
+                    }
                 }
             }
         }

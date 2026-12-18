@@ -13,10 +13,6 @@ fn agent_branches(
     if agents.iter().all(|agent| agent.tasks.is_empty()) {
         return Vec::new();
     }
-    let panes: HashMap<_, _> = agents
-        .iter()
-        .map(|agent| (agent.pane_id.as_str(), agent))
-        .collect();
     let mut branches = Vec::new();
     for root in agents.iter().filter(|agent| !agent.tasks.is_empty()) {
         let Some(session) = &root.agent_session else {
@@ -28,23 +24,6 @@ fn agent_branches(
             let Some(&parent) = positions.get(task.parent_session_id.as_str()) else {
                 continue;
             };
-            // Only the split's exact target with the matching selected session
-            // can become an actionable child. A stale ID is not a focus target.
-            let pane_id = task
-                .pane_id
-                .as_deref()
-                .and_then(|id| panes.get(id))
-                .filter(|agent| {
-                    agent.workspace_id == root.workspace_id
-                        && agent.agent == root.agent
-                        && agent.agent_session.as_ref().is_some_and(|child| {
-                            child.source == session.source
-                                && child.agent == session.agent
-                                && child.kind == session.kind
-                                && child.value == task.session_id
-                        })
-                })
-                .map(|agent| agent.pane_id.clone());
             let status = match task.state {
                 PaneAgentState::Idle => AgentStatus::Idle,
                 PaneAgentState::Working => AgentStatus::Working,
@@ -53,7 +32,7 @@ fn agent_branches(
             };
             tasks.push(BranchTask {
                 parent,
-                pane_id,
+                pane_id: task.pane_id.clone(),
                 title: task.title.clone(),
                 status,
             });

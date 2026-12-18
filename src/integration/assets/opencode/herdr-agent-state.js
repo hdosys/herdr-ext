@@ -93,7 +93,9 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
   let panePlacementChain = Promise.resolve();
   let currentRootSessionID;
   let rootTerminalID;
-  let lastTasks;
+  let publishedTasks;
+  let pendingTasks;
+  let taskDeliveryUncertain = false;
   let rootIsIdle = false;
   let unscopedErrorBlocked = false;
   let disposing = false;
@@ -412,6 +414,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
     }
     if (closed && child.paneID === paneID) {
       child.paneID = undefined;
+      child.attached = false;
     }
     return closed;
   }
@@ -496,6 +499,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
           return;
         }
         child.paneID = paneID;
+        child.attached = false;
         if (disposing || !child.working || deletedSessions.has(sessionID) ||
             info.parentID !== currentRootSessionID) {
           await closeChildPane(sessionID, disposing);
@@ -543,6 +547,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
         await closeChildPane(sessionID, disposing);
       } else if (child.paneID === paneID) {
         child.attached = true;
+        await publishTasks();
       }
     } finally {
       child.spawning = false;
@@ -679,7 +684,8 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
   // Report live work plus any idle ancestors needed to explain it. Descendants
   // without terminals stay informational; no additional attach is requested.
   async function publishTasks(clear = false) {
-    if (!currentRootSessionID || !rootTerminalID || disposed || (disposing && !clear)) return;
+    if (!currentRootSessionID || !rootTerminalID || disposed ||
+        (!clear && (disposing || deletedSessions.has(currentRootSessionID)))) return;
     const tasks = [];
     if (!clear) {
       const prompts = new Set(activePrompts.values());
@@ -708,18 +714,21 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
         }
       }
     }
-    if (!tasks.length && !lastTasks) return;
+    if (!tasks.length && !publishedTasks && !pendingTasks && !taskDeliveryUncertain) return;
     const report = { terminal_id: rootTerminalID, session_id: currentRootSessionID, tasks };
     const signature = JSON.stringify(report);
-    if (signature === lastTasks) return;
-    lastTasks = signature;
+    if (pendingTasks?.signature === signature ||
+        (!taskDeliveryUncertain && !pendingTasks && signature === publishedTasks)) return;
+    const delivery = { signature, seq: nextReportSeq() };
+    pendingTasks = delivery;
     const response = await request("pane.report_metadata", {
       pane_id: process.env.HERDR_PANE_ID, source: "herdr:opencode:tasks",
-      agent: AGENT, applies_to_source: SOURCE, seq: nextReportSeq(), agent_tasks: report,
+      agent: AGENT, applies_to_source: SOURCE, seq: delivery.seq, agent_tasks: report,
     }, clear);
-    if (lastTasks === signature && (!responseResult(response, "ok") || !tasks.length)) {
-      lastTasks = undefined;
-    }
+    if (pendingTasks !== delivery) return;
+    pendingTasks = undefined;
+    taskDeliveryUncertain = !responseResult(response, "ok");
+    if (!taskDeliveryUncertain) publishedTasks = tasks.length ? signature : undefined;
   }
 
   function establishRootSession(sessionID) {
@@ -730,7 +739,8 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
       clearSessionLifecycle(currentRootSessionID);
     }
     currentRootSessionID = sessionID;
-    lastTasks = undefined;
+    publishedTasks = pendingTasks = undefined;
+    taskDeliveryUncertain = false;
     rootIsIdle = false;
     unscopedErrorBlocked = false;
     if (hasActivePrompts()) void reportState("blocked", sessionID);
@@ -755,7 +765,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
     rootTerminalID = pane.terminal_id;
     const changed = currentRootSessionID !== session.value;
     establishRootSession(session.value);
-    if (changed) await publishTasks();
+    if (changed || taskDeliveryUncertain) await publishTasks();
     return true;
   }
 
@@ -920,10 +930,12 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
 
       if (type === "session.deleted" && sessionID) {
         const rootDeleted = sessionID === currentRootSessionID;
-        if (rootDeleted) await publishTasks(true);
+        deletedSessions.add(sessionID);
+        const cleared = rootDeleted ? publishTasks(true) : undefined;
         const descendants = [...children.keys()].filter((id) =>
           rootSessionFor(id) === sessionID);
         await Promise.all([sessionID, ...descendants].map(retireChild));
+        await cleared;
         clearSessionLifecycle(sessionID);
         clearPromptsForSession(sessionID);
         if (sessionID === currentRootSessionID) currentRootSessionID = undefined;

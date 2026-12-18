@@ -9,6 +9,7 @@ let autoAcknowledge = true;
 let importCounter = 0;
 let originalFetch: typeof globalThis.fetch;
 let selectedRootSessionID: string | undefined;
+let selectedTerminalID: string | undefined;
 let selectionAvailable = true;
 
 type FakeClient = {
@@ -29,6 +30,7 @@ mock.module("node:net", () => ({
               type: "pane_info",
               pane: {
                 pane_id: "test:p1",
+                terminal_id: selectedTerminalID,
                 ...(selectedRootSessionID ? { agent_session: {
                   source: "herdr:opencode", agent: "opencode", kind: "id",
                   value: selectedRootSessionID,
@@ -73,6 +75,7 @@ beforeEach(() => {
   methodResults.clear();
   autoAcknowledge = true;
   selectedRootSessionID = "root-session";
+  selectedTerminalID = undefined;
   selectionAvailable = true;
   process.env.HERDR_ENV = "1";
   process.env.HERDR_SOCKET_PATH = "test.sock";
@@ -188,6 +191,50 @@ function abortedErrorEvent(sessionID?: string) {
     },
   };
 }
+
+test("reports only selected OpenCode edges and the confirmed direct pane", async () => {
+  selectedTerminalID = "root-terminal";
+  const plugin = await loadPlugin({ serverUrl: new URL("http://127.0.0.1:4096") });
+  await openDirectChild(plugin);
+  const created = (id: string, parentID: string) => plugin.event({
+    event: { type: "session.created", properties: { info: { id, parentID, title: "Check input" } } },
+  });
+  await created("nested", "child-session");
+  await created("unrelated", "another-root");
+  expect(requests.filter((r) => requestMethod(r) === "pane.split")).toHaveLength(1);
+  const reports = requests.filter((r) => requestMethod(r) === "pane.report_metadata");
+  expect(requestParam(reports.at(-1), "agent_tasks")).toEqual({
+    terminal_id: "root-terminal", session_id: "root-session", tasks: [
+      { session_id: "child-session", parent_session_id: "root-session", title: "Subagent", state: "working", pane_id: "test:p2" },
+      { session_id: "nested", parent_session_id: "child-session", title: "Check input", state: "working" },
+    ],
+  });
+});
+
+test("retries a lost empty graph on confirmed activity and stops after acknowledgement", async () => {
+  selectedTerminalID = "root-terminal";
+  const plugin = await loadPlugin();
+  await plugin.event({ event: { type: "session.created", properties: {
+    info: { id: "worker", parentID: "root-session", title: "Check input" },
+  } } });
+  autoAcknowledge = false;
+  const clearing = waitForNextRequest();
+  const removed = plugin.event({ event: { type: "session.deleted", properties: { sessionID: "worker" } } });
+  await clearing;
+  clients.at(-1)?.emit("close");
+  await removed;
+  autoAcknowledge = true;
+  selectionAvailable = false;
+  await plugin.event(sessionStatusEvent("root-session", { type: "busy" }));
+  expect(requests.filter((r) => requestMethod(r) === "pane.report_metadata")).toHaveLength(2);
+  selectionAvailable = true;
+  await plugin.event(sessionStatusEvent("root-session", { type: "busy" }));
+  await plugin.event(sessionStatusEvent("root-session", { type: "idle" }));
+  const reports = requests.filter((r) => requestMethod(r) === "pane.report_metadata");
+  const clear = { terminal_id: "root-terminal", session_id: "root-session", tasks: [] };
+  expect(reports.slice(1).map((r) => requestParam(r, "agent_tasks"))).toEqual([clear, clear]);
+  expect(Number(requestSeq(reports[2]))).toBeGreaterThan(Number(requestSeq(reports[1])));
+});
 
 test("serializes lifecycle reports", async () => {
   autoAcknowledge = false;

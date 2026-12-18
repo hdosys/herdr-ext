@@ -587,6 +587,27 @@ impl ClientShellState {
                 .collect();
             folds.retain(|id| ids.contains(id.as_str()));
         }
+        if self.tree_active()
+            && (boot_changed || self.endpoints[index].snapshot_generation != generation)
+        {
+            self.hits
+                .endpoint_agents
+                .retain(|(_, ep, _)| ep != endpoint_id);
+            self.hits.agent_folds.retain(|(_, ep, _)| ep != endpoint_id);
+            self.hits
+                .workspaces
+                .retain(|hit| &hit.endpoint_id != endpoint_id);
+            if self
+                .workspace_press
+                .as_ref()
+                .is_some_and(|press| &press.endpoint_id == endpoint_id)
+            {
+                self.workspace_press = None;
+            }
+            if endpoint_id == &self.active_endpoint_id {
+                self.hits.agents.clear();
+            }
+        }
         self.endpoints[index]
             .agent_presentation
             .project_snapshot_for_generation(&mut snapshot, generation);

@@ -16,6 +16,7 @@ struct Agent<'a> {
     depth: usize,
     rails: u64,
     last: bool,
+    has_children: bool,
 }
 
 impl Agent<'_> {
@@ -41,11 +42,21 @@ fn groups<'a>(
     let mut branches = HashMap::new();
     let mut attached = HashMap::new();
     let mut nested = HashSet::new();
-    let active_view = endpoints
+    let active_filter = endpoints
         .iter()
         .find(|ep| &ep.endpoint_id == active)
-        .and_then(|ep| ep.snapshot.as_deref())
-        .is_some_and(|s| s.agent_view_label.is_some());
+        .and_then(|ep| match ClientShellState::endpoint_agent_view(ep) {
+            Some(Ok(view)) => Some(view.as_ref().is_some_and(|v| v.filter.is_some())),
+            _ if ep.agent_view_projection_supported
+                && ep
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.agent_view_label.is_none()) =>
+            {
+                Some(false)
+            }
+            _ => None,
+        });
     if endpoints.iter().any(|ep| {
         ep.snapshot
             .as_ref()
@@ -61,6 +72,19 @@ fn groups<'a>(
             let Some(snapshot) = endpoint.snapshot.as_deref() else {
                 continue;
             };
+            let filtered = active_filter.unwrap_or(snapshot.agent_view_label.is_some());
+            // Older peers can send independently assembled branches. Keep
+            // ambiguous children top-level regardless of report/filter order.
+            let mut owners = HashMap::new();
+            for branch in &snapshot.agent_branches {
+                owners.insert(branch.root_pane_id.as_str(), false);
+                for id in branch.tasks.iter().filter_map(|t| t.pane_id.as_deref()) {
+                    owners
+                        .entry(id)
+                        .and_modify(|unique| *unique = false)
+                        .or_insert(true);
+                }
+            }
             for branch in &snapshot.agent_branches {
                 let key = (index, branch.root_pane_id.as_str());
                 let Some(root) = attached.get(&key) else {
@@ -78,16 +102,15 @@ fn groups<'a>(
                     }
                     if let Some(id) = task.pane_id.as_deref() {
                         let child = (index, id);
-                        if id == root.pane_id
-                            || branches.contains_key(&child)
-                            || !attached
+                        if owners.get(id) != Some(&true)
+                            || attached
                                 .get(&child)
-                                .is_some_and(|a| a.workspace_id == root.workspace_id)
+                                .is_none_or(|a| a.workspace_id != root.workspace_id)
                             || !nested.insert(child)
                         {
                             continue;
                         }
-                    } else if snapshot.agent_view_label.is_some() || active_view {
+                    } else if filtered {
                         // A filtered view cannot evaluate a task with no pane facts.
                         continue;
                     }
@@ -117,6 +140,9 @@ fn groups<'a>(
             depth: 0,
             rails: 0,
             last: true,
+            has_children: branches
+                .get(&(index, id))
+                .is_some_and(|(_, children)| !children[0].is_empty()),
         });
         let Some((branch, children)) = branches.get(&(index, id)) else {
             continue;
@@ -140,6 +166,7 @@ fn groups<'a>(
                     depth,
                     rails,
                     last,
+                    has_children: !children[parent].is_empty(),
                 });
                 let continuation = if last {
                     0
@@ -175,10 +202,57 @@ impl ClientShellState {
     }
 
     pub(super) fn toggle_agent_fold(&mut self, endpoint: ClientEndpointId, workspace: String) {
+        if !self
+            .endpoints
+            .iter()
+            .find(|ep| ep.endpoint_id == endpoint && ep.status == ClientEndpointStatus::Online)
+            .and_then(|ep| ep.snapshot.as_deref())
+            .is_some_and(|snapshot| snapshot.agents.iter().any(|a| a.workspace_id == workspace))
+        {
+            return;
+        }
         let folded = self.folded_agents.entry(endpoint).or_default();
         if !folded.remove(&workspace) {
             folded.insert(workspace);
         }
+    }
+
+    pub(super) fn tree_key(&mut self, key: &crate::input::TerminalKey) -> bool {
+        if !self.tree_active()
+            || !key.modifiers.is_empty()
+            || !tree_key_available(&self.config.keybinds, key)
+        {
+            return false;
+        }
+        let page = self
+            .hits
+            .workspace_scroll_metrics
+            .as_ref()
+            .map_or(1, |s| s.viewport_rows.saturating_sub(1).max(1));
+        let limit = self.hits.workspace_max_scroll;
+        match key.code {
+            KeyCode::Char(' ') => {
+                if let Some(target) = self
+                    .navigate_workspace_id
+                    .clone()
+                    .filter(|target| self.navigation_target_valid(target))
+                {
+                    self.toggle_agent_fold(target.endpoint_id, target.workspace_id);
+                    self.reveal_navigation_workspace = true;
+                }
+                return true;
+            }
+            KeyCode::Home => self.workspace_scroll = 0,
+            KeyCode::End => self.workspace_scroll = limit,
+            KeyCode::PageUp => self.workspace_scroll = self.workspace_scroll.saturating_sub(page),
+            KeyCode::PageDown => {
+                self.workspace_scroll = self.workspace_scroll.saturating_add(page).min(limit)
+            }
+            _ => return false,
+        }
+        self.reveal_focused_workspace = false;
+        self.reveal_navigation_workspace = false;
+        true
     }
 
     pub(super) fn sidebar_agent_targets(&self) -> Vec<AggregateAgentTarget> {
@@ -228,6 +302,25 @@ impl ClientShellState {
     }
 }
 
+pub(super) fn tree_key_available(
+    bindings: &LiveKeybindConfig,
+    key: &crate::input::TerminalKey,
+) -> bool {
+    let nav = &bindings.keybinds.navigate;
+    !bindings.matches_prefix(key)
+        && ![
+            &nav.workspace_up,
+            &nav.workspace_down,
+            &nav.pane_left,
+            &nav.pane_right,
+            &nav.pane_up,
+            &nav.pane_down,
+        ]
+        .iter()
+        .any(|binding| binding.matches_direct_key(key))
+        && crate::input::resolve_prefix_binding(&bindings.keybinds, key).is_none()
+}
+
 enum Item<'a> {
     Machine,
     Workspace {
@@ -235,7 +328,7 @@ enum Item<'a> {
         status: AgentStatus,
         count: usize,
         folded: bool,
-        tokens: Vec<Vec<crate::ui::ResolvedToken>>,
+        tokens: Option<Vec<Vec<crate::ui::ResolvedToken>>>,
     },
     Agent {
         node: Agent<'a>,
@@ -281,6 +374,12 @@ fn rows<'a>(
             .iter()
             .map(|tab| (tab.tab_id.as_str(), tab))
             .collect();
+        let mut tab_counts = HashMap::new();
+        for tab in &snapshot.tabs {
+            *tab_counts
+                .entry(tab.workspace_id.as_str())
+                .or_insert(0usize) += 1;
+        }
         let panes: HashMap<_, _> = snapshot
             .panes
             .iter()
@@ -303,11 +402,9 @@ fn rows<'a>(
                 }
             }
             let indent = u16::from(machines) * 2;
-            let tokens = if config.spaces.rows == default_spaces.rows {
-                Vec::new()
-            } else {
+            let tokens = (config.spaces.rows != default_spaces.rows).then(|| {
                 sidebar::workspace_rows(workspace, status, entry.indented, &config.spaces)
-            };
+            });
             rows.push(Row {
                 endpoint: ep,
                 workspace: Some(workspace),
@@ -337,12 +434,18 @@ fn rows<'a>(
                         let mut row = agent_sidebar::configured_agent_row(
                             agent,
                             workspace,
-                            named_tab,
+                            tab.filter(|t| {
+                                t.custom_label
+                                    || tab_counts.get(id).copied().unwrap_or_default() > 1
+                            })
+                            .map(|t| t.label.as_str()),
                             pane,
                             config,
                             machines.then_some(ep.label.as_str()),
                         );
-                        row.focused &= &ep.endpoint_id == state.active_endpoint_id;
+                        row.focused &= &ep.endpoint_id == state.active_endpoint_id
+                            && state.selected_workspace_id.is_none();
+                        row.status = node.status();
                         custom = Some(row);
                     }
                     let task = agent
@@ -353,10 +456,18 @@ fn rows<'a>(
                         .or(agent.display_agent.as_deref())
                         .or_else(|| pane.and_then(|p| p.label.as_deref()))
                         .or(agent.name.as_deref())
-                        .or(agent.terminal_title_stripped.as_deref())
                         .or(named_tab)
                         .or(agent.agent.as_deref())
+                        .or(agent.terminal_title_stripped.as_deref())
                         .unwrap_or(node.target);
+                    let label = if agent.agent.as_deref() == Some("opencode") {
+                        label
+                            .strip_prefix("OC | ")
+                            .filter(|text| !text.is_empty())
+                            .unwrap_or(label)
+                    } else {
+                        label
+                    };
                     if let Some(tab) = named_tab.filter(|name| task.is_none() && *name != label) {
                         format!("{label} · {tab}")
                     } else {
@@ -466,6 +577,46 @@ pub(super) fn render(
         .saturating_sub(metrics.offset_from_bottom);
     hits.workspace_max_scroll = metrics.max_offset_from_bottom;
     hits.workspace_scroll_metrics = Some(metrics);
+    if let Some(Row {
+        workspace: Some(ws),
+        item: Item::Agent { node, .. },
+        ..
+    }) = rows.get(*state.workspace_scroll)
+    {
+        let parent = rows[..*state.workspace_scroll]
+            .iter()
+            .rev()
+            .take(64)
+            .find_map(|row| match &row.item {
+                Item::Agent {
+                    node: other, label, ..
+                } if other.depth < node.depth => Some(label.as_str()),
+                _ => None,
+            });
+        let scope = match parent {
+            Some(title) => format!(
+                " {} › {title}",
+                crate::ui::truncate_end(&ws.label, usize::from(width / 3))
+            ),
+            None => format!(" {}", ws.label),
+        };
+        put_text(
+            buffer,
+            content.x,
+            content.y + 1,
+            content.width,
+            &" ".repeat(content.width.into()),
+            Style::default(),
+        );
+        put_text(
+            buffer,
+            content.x,
+            content.y + 1,
+            width,
+            &crate::ui::truncate_end(&scope, width.into()),
+            Style::default().fg(palette.overlay1),
+        );
+    }
     let mut y = body.y;
     for (i, row) in rows.iter().enumerate().skip(*state.workspace_scroll) {
         let height = heights[i].min(body.height);

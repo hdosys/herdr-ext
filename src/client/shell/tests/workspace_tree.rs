@@ -1,0 +1,194 @@
+use super::*;
+use crate::protocol::endpoint::{AgentBranch, BranchTask};
+
+fn project() -> ClientShellSnapshot {
+    let mut snap = snapshot();
+    let agent = |id: &str, title: &str| ClientShellAgent {
+        pane_id: id.into(),
+        workspace_id: "ws_1".into(),
+        tab_id: "tab_1".into(),
+        name: None,
+        agent: Some("opencode".into()),
+        display_agent: None,
+        title: Some(title.into()),
+        terminal_title: None,
+        terminal_title_stripped: None,
+        agent_status: AgentStatus::Working,
+        state_change_seq: 1,
+        state_labels: vec![],
+        tokens: vec![],
+        focused: id == "pane_1",
+    };
+    // Physical split order is deliberately not the launch order.
+    snap.agents = vec![
+        agent("pane_2", "Check input"),
+        agent("pane_1", "Ship release"),
+        agent("pane_3", "Read logs"),
+    ];
+    let template = snap.panes[0].clone();
+    for id in ["pane_2", "pane_3"] {
+        snap.panes.push(ClientShellPane {
+            pane_id: id.into(),
+            focused: false,
+            ..template.clone()
+        });
+    }
+    snap.agent_branches.push(AgentBranch {
+        root_pane_id: "pane_1".into(),
+        tasks: vec![
+            BranchTask {
+                parent: 0,
+                pane_id: Some("pane_2".into()),
+                title: "Original task".into(),
+                status: AgentStatus::Working,
+            },
+            BranchTask {
+                parent: 1,
+                pane_id: None,
+                title: "Check keyboard bindings".into(),
+                status: AgentStatus::Blocked,
+            },
+        ],
+    });
+    snap
+}
+
+fn shell(config: &Config) -> ClientShellState {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(config));
+    state.set_snapshot(Box::new(project()));
+    state.set_pane_surface(surface());
+    state
+}
+
+#[test]
+fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
+    let mut state = shell(&Config::default());
+    let frame = state.compose(106, 20).unwrap();
+    let rows = frame_rows(&frame);
+    assert!(rows[2].contains("▾ client-shell") && rows[2].contains("! 4"));
+    assert!(rows[3].contains("├─● Ship release"));
+    assert!(rows[4].contains("│ └─● Check input"));
+    assert!(rows[5].contains("│   └─! Check keyboard"));
+    assert!(rows[6].contains("bindings"));
+    assert!(rows[7].contains("└─● Read logs"));
+    assert!(state.hits.sidebar_section_divider.is_empty());
+    let hit = state.hits.agents[2].0;
+    assert_eq!(hit.height, 2);
+    let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hit.x + 10,
+        row: hit.bottom() - 1,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    assert!(
+        matches!(outcome.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, crate::api::schema::Method::PaneFocus(p) if p.pane_id == "pane_2"))
+    );
+    let ids = state
+        .sidebar_agent_targets()
+        .into_iter()
+        .map(|t| t.pane_id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, ["pane_1", "pane_2", "pane_3"]);
+    state.handle_input_bytes(b"\x02");
+    state.handle_input_bytes(b"w");
+    state.handle_input_bytes(b" ");
+    let folded = frame_rows(&state.compose(106, 20).unwrap());
+    assert!(folded[2].contains("▸ client-shell") && folded[2].contains("! 4"));
+    assert!(state.hits.agents.is_empty() && state.sidebar_agent_targets().is_empty());
+    state.handle_input_bytes(b" ");
+    state.compose(106, 20).unwrap();
+    assert_eq!(state.hits.agents.len(), 4);
+}
+
+#[test]
+fn workspace_tree_keys_respect_bindings_and_reach_non_pane_tasks() {
+    let mut state = shell(&toml::from_str("[keys]\nnavigate_pane_down = 'space'").unwrap());
+    state.sidebar_width = 18;
+    state.compose(90, 8).unwrap();
+    state.handle_input_bytes(b"\x02");
+    state.handle_input_bytes(b"w");
+    let action = state.handle_input_bytes(b" ");
+    assert!(
+        matches!(action.actions.as_slice(), [ClientShellAction::Endpoint {request, ..}]
+        if matches!(request.method, crate::api::schema::Method::PaneFocusDirection(_)))
+    );
+    assert!(state.folded_agents.is_empty());
+    state.handle_input_bytes(b"\x1b[F");
+    let frame = state.compose(90, 8).unwrap();
+    assert!(state.workspace_scroll > 0);
+    assert!(frame_rows(&frame)
+        .iter()
+        .any(|row| row.contains("Read logs")));
+    state.handle_input_bytes(b"\x1b[H");
+    state.compose(90, 8).unwrap();
+    assert_eq!(state.workspace_scroll, 0);
+}
+
+#[test]
+fn workspace_tree_classic_opt_out_and_reload_preserve_split_and_preferences() {
+    let classic: Config = toml::from_str("[ui.sidebar]\nlayout = 'classic'").unwrap();
+    let mut state = shell(&classic);
+    state.sidebar_section_split = 0.6;
+    let classic_rows = frame_rows(&state.compose(106, 28).unwrap());
+    assert!(classic_rows.iter().any(|row| row.contains(" agents")));
+    assert!(!state.hits.sidebar_section_divider.is_empty());
+    assert_eq!(state.hits.agents.len(), 3);
+    let previous: Config = toml::from_str("[ui.sidebar.agents]\nrow_gap = 0").unwrap();
+    state.config.apply_live_config(&previous, &[], &[]);
+    state.compose(106, 28).unwrap();
+    assert!(state.hits.sidebar_section_divider.is_empty());
+    assert_eq!(state.hits.agents.len(), 4);
+    state.config.apply_live_config(&classic, &[], &[]);
+    assert_eq!(classic_rows, frame_rows(&state.compose(106, 28).unwrap()));
+}
+
+#[test]
+fn workspace_tree_never_borrows_a_sibling_machine_or_ambiguous_parent() {
+    let mut state = shell(&Config::default());
+    let mut local = project();
+    local.agent_branches.push(AgentBranch {
+        root_pane_id: "pane_3".into(),
+        tasks: local.agent_branches[0].tasks.clone(),
+    });
+    state.set_snapshot(Box::new(local));
+    let mut remote = local_endpoint();
+    remote.endpoint_id = ClientEndpointId::Ssh(
+        crate::client::endpoint::ProfileId::parse("0123456789abcdef0123456789abcdef").unwrap(),
+    );
+    let id = remote.endpoint_id.clone();
+    state.endpoints.push(remote);
+    state.set_endpoint_snapshot(&id, Box::new(project()));
+    state.toggle_agent_fold(id.clone(), "ws_1".into());
+    state.compose(106, 28).unwrap();
+    assert_eq!(state.hits.endpoint_agents.len(), 3);
+    assert!(state
+        .hits
+        .endpoint_agents
+        .iter()
+        .all(|(_, ep, _)| ep.is_local()));
+    state.toggle_agent_fold(id.clone(), "ws_1".into());
+    state.compose(106, 28).unwrap();
+    assert_eq!(state.hits.endpoint_agents.len(), 7);
+    let stale = state
+        .hits
+        .endpoint_agents
+        .iter()
+        .find(|(_, ep, _)| ep == &id)
+        .unwrap()
+        .0;
+    let mut restarted = project();
+    restarted.boot_id = "reboot".into();
+    state.set_endpoint_snapshot(&id, Box::new(restarted));
+    let click = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: stale.x + 3,
+        row: stale.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    assert!(click.actions.is_empty() && click.requests.is_empty());
+    state.mark_endpoint_disconnected(&id);
+    state.compose(106, 28).unwrap();
+    assert_eq!(state.hits.endpoint_agents.len(), 3);
+    assert_eq!(state.sidebar_agent_targets().len(), 3);
+}

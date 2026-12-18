@@ -35,6 +35,7 @@ pub(super) fn render_mode_bar(
     copy_mode: Option<&ClientCopyModeState>,
     endpoint_error: Option<&str>,
     update_available: bool,
+    tree_active: bool,
     keybinds: &LiveKeybindConfig,
     palette: &Palette,
 ) -> Option<Rect> {
@@ -103,6 +104,26 @@ pub(super) fn render_mode_bar(
                     (" esc back  ".to_owned(), base),
                     ("↑/↓".to_owned(), key),
                     (" workspace  ".to_owned(), base),
+                ]);
+                if tree_active {
+                    let available = |code| {
+                        tree::tree_key_available(
+                            keybinds,
+                            &crate::input::TerminalKey::new(
+                                code,
+                                crossterm::event::KeyModifiers::empty(),
+                            ),
+                        )
+                    };
+                    if available(KeyCode::Char(' ')) {
+                        segments.extend([("space".to_owned(), key), (" fold  ".to_owned(), base)]);
+                    }
+                    if available(KeyCode::PageUp) && available(KeyCode::PageDown) {
+                        segments
+                            .extend([("PgUp/Dn".to_owned(), key), (" scroll  ".to_owned(), base)]);
+                    }
+                }
+                segments.extend([
                     ("tab".to_owned(), key),
                     (" pane  ".to_owned(), base),
                     (prefix_rhs(&keybinds.keybinds.help), key),

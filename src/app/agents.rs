@@ -43,9 +43,66 @@ pub(crate) fn unused_agent_name<'a>(
     }
 }
 
+/// A split destination alone is not evidence that the attached process still
+/// owns it. Resolve once for the whole endpoint, before any client filters.
+fn resolve_task_links(agents: &mut [crate::api::schema::AgentInfo]) {
+    use std::collections::{HashMap, HashSet};
+
+    if agents.iter().all(|agent| agent.tasks.is_empty()) {
+        return;
+    }
+    let mut panes = HashMap::new();
+    let mut roots = Vec::new();
+    let mut claims = HashMap::new();
+    for agent in agents {
+        let Some(session) = agent.agent_session.as_ref().filter(|s| {
+            s.source == "herdr:opencode"
+                && s.agent == "opencode"
+                && s.kind == crate::agent_resume::AgentSessionRefKind::Id
+                && agent.agent.as_deref() == Some("opencode")
+        }) else {
+            agent.tasks.clear();
+            continue;
+        };
+        let ws = agent.workspace_id.as_str();
+        let id = session.value.as_str();
+        if agent.tasks.is_empty() {
+            panes.insert(agent.pane_id.as_str(), (ws, id));
+        } else {
+            // A live root cannot simultaneously be someone else's child.
+            claims.insert((ws, id.to_owned()), false);
+            for task in &agent.tasks {
+                claims
+                    .entry((ws, task.session_id.clone()))
+                    .and_modify(|unique| *unique = false)
+                    .or_insert(true);
+            }
+            roots.push((ws, id, &mut agent.tasks));
+        }
+    }
+    for (ws, id, tasks) in roots {
+        let mut accepted = HashSet::from([id.to_owned()]);
+        tasks.retain_mut(|task| {
+            if !accepted.contains(&task.parent_session_id)
+                || claims.remove(&(ws, task.session_id.clone())) != Some(true)
+            {
+                return false;
+            }
+            accepted.insert(task.session_id.clone());
+            if let Some(pane) = task.pane_id.as_deref() {
+                if panes.get(pane) != Some(&(ws, task.session_id.as_str())) {
+                    task.pane_id = None;
+                }
+            }
+            true
+        });
+    }
+}
+
 impl App {
     pub(super) fn collect_agent_infos(&self) -> Vec<crate::api::schema::AgentInfo> {
-        self.state
+        let mut agents: Vec<_> = self
+            .state
             .workspaces
             .iter()
             .enumerate()
@@ -54,10 +111,12 @@ impl App {
                     tab.layout
                         .pane_ids()
                         .into_iter()
-                        .filter_map(move |pane_id| self.agent_info(ws_idx, pane_id))
+                        .filter_map(move |pane_id| self.agent_summary(ws_idx, pane_id))
                 })
             })
-            .collect()
+            .collect();
+        resolve_task_links(&mut agents);
+        agents
     }
 
     pub(super) fn reconcile_managed_agent_target(&mut self, target: &str) {
@@ -642,6 +701,21 @@ impl App {
     }
 
     pub(super) fn agent_info(
+        &self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+    ) -> Option<crate::api::schema::AgentInfo> {
+        let terminal_id = self.state.workspaces.get(ws_idx)?.terminal_id(pane_id)?;
+        if self.state.terminals.get(terminal_id)?.agent_tasks.is_some() {
+            return self
+                .collect_agent_infos()
+                .into_iter()
+                .find(|agent| agent.terminal_id == terminal_id.as_str());
+        }
+        self.agent_summary(ws_idx, pane_id)
+    }
+
+    fn agent_summary(
         &self,
         ws_idx: usize,
         pane_id: crate::layout::PaneId,
