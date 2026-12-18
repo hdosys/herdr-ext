@@ -1216,25 +1216,6 @@ impl ClientShellState {
             })
     }
 
-    pub(super) fn displayed_entries(
-        &self,
-        endpoint: &ClientEndpointId,
-        snapshot: &ClientShellSnapshot,
-    ) -> Vec<WorkspaceEntry> {
-        let expanded = self
-            .endpoints
-            .iter()
-            .find(|ep| &ep.endpoint_id == endpoint)
-            .filter(|_| self.tree_active())
-            .map(|ep| &ep.expanded_worktrees);
-        sidebar::grouped_entries(
-            snapshot,
-            self.collapsed_groups_for_endpoint(endpoint)
-                .unwrap_or(&HashSet::new()),
-            expanded,
-        )
-    }
-
     pub(super) fn toggle_collapsed_group(&mut self, endpoint_id: &ClientEndpointId, key: String) {
         let expand = self.group_is_collapsed(endpoint_id, &key);
         if self.tree_active() {

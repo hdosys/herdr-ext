@@ -42,6 +42,45 @@ impl Agent<'_> {
 
 type Groups<'a> = HashMap<(usize, &'a str), Vec<Agent<'a>>>;
 
+fn workspace_status(ws: &ClientShellWorkspace, agents: &[Agent<'_>]) -> AgentStatus {
+    agents
+        .iter()
+        .map(Agent::status)
+        .fold(ws.agent_status, |current, next| {
+            if status_priority(next) > status_priority(current) {
+                next
+            } else {
+                current
+            }
+        })
+}
+
+// Only already resolved rows contribute descendant activity. In particular a
+// filtered or ambiguous branch must not expand an otherwise quiet checkout.
+fn tree_entries(
+    snapshot: &ClientShellSnapshot,
+    collapsed: &HashSet<String>,
+    ep: &ClientShellEndpoint,
+    index: usize,
+    groups: &Groups<'_>,
+    selected: Option<&WorkspaceNavigationTarget>,
+) -> Vec<WorkspaceEntry> {
+    let preview = selected
+        .filter(|t| t.endpoint_id == ep.endpoint_id)
+        .map(|t| t.workspace_id.as_str());
+    sidebar::grouped_entries(
+        snapshot,
+        collapsed,
+        Some(&ep.expanded_worktrees),
+        preview,
+        |ws| {
+            groups
+                .get(&(index, ws.workspace_id.as_str()))
+                .map_or(ws.agent_status, |agents| workspace_status(ws, agents))
+        },
+    )
+}
+
 // Grouped is stable catalog order. Only an explicit rank (priority or a
 // sorted agent view) moves a machine, as a whole, to its first matching agent.
 fn machine_order(
@@ -231,6 +270,57 @@ fn groups<'a>(
 }
 
 impl ClientShellState {
+    fn tree_selection(&self) -> Option<&WorkspaceNavigationTarget> {
+        let target = if self.mode == ClientShellMode::Navigate {
+            self.navigate_workspace_id.as_ref()
+        } else {
+            self.pending_workspace_highlight
+                .as_ref()
+                .map(|pending| &pending.target)
+        };
+        target.filter(|t| self.navigation_target_valid(t))
+    }
+
+    pub(super) fn displayed_entries(
+        &self,
+        endpoint: &ClientEndpointId,
+        snapshot: &ClientShellSnapshot,
+    ) -> Vec<WorkspaceEntry> {
+        let empty = HashSet::new();
+        let collapsed = self
+            .collapsed_groups_for_endpoint(endpoint)
+            .unwrap_or(&empty);
+        let Some((index, ep)) = self
+            .endpoints
+            .iter()
+            .enumerate()
+            .find(|(_, ep)| &ep.endpoint_id == endpoint)
+            .filter(|_| self.tree_active())
+        else {
+            return sidebar::workspace_entries(snapshot, collapsed);
+        };
+        let groups = if !snapshot.agent_branches.is_empty()
+            && snapshot.workspaces.iter().any(|ws| ws.worktree.is_some())
+        {
+            let ranked = aggregate_agent_rows(
+                &self.endpoints,
+                &self.active_endpoint_id,
+                self.config.agent_panel_sort,
+            );
+            groups(&self.endpoints, &self.active_endpoint_id, ranked)
+        } else {
+            Groups::new()
+        };
+        tree_entries(
+            snapshot,
+            collapsed,
+            ep,
+            index,
+            &groups,
+            self.tree_selection(),
+        )
+    }
+
     pub(super) fn workspace_endpoints(&self) -> impl Iterator<Item = &ClientShellEndpoint> {
         let order = if self.tree_active() {
             machine_order(
@@ -358,6 +448,8 @@ impl ClientShellState {
         );
         let groups = groups(&self.endpoints, &self.active_endpoint_id, ranked);
         let mut targets = Vec::new();
+        let empty = HashSet::new();
+        let selected = self.tree_selection();
         for index in order {
             let ep = &self.endpoints[index];
             let Some(snapshot) = ep.snapshot.as_deref() else {
@@ -369,7 +461,10 @@ impl ClientShellState {
             {
                 continue;
             }
-            for entry in self.displayed_entries(&ep.endpoint_id, snapshot) {
+            let collapsed = self
+                .collapsed_groups_for_endpoint(&ep.endpoint_id)
+                .unwrap_or(&empty);
+            for entry in tree_entries(snapshot, collapsed, ep, index, &groups, selected) {
                 let id = snapshot.workspaces[entry.index].workspace_id.as_str();
                 if self
                     .folded_agents
@@ -498,7 +593,14 @@ fn rows<'a>(
             .collect();
         let collapsed = endpoint_sidebar::collapsed_groups_for_endpoint(state, &ep.endpoint_id)
             .unwrap_or(&empty);
-        for entry in sidebar::grouped_entries(snapshot, collapsed, Some(&ep.expanded_worktrees)) {
+        for entry in tree_entries(
+            snapshot,
+            collapsed,
+            ep,
+            index,
+            &groups,
+            state.selected_workspace_id,
+        ) {
             let workspace = &snapshot.workspaces[entry.index];
             let id = workspace.workspace_id.as_str();
             let agents = groups.remove(&(index, id)).unwrap_or_default();
@@ -507,19 +609,15 @@ fn rows<'a>(
                 .get(&ep.endpoint_id)
                 .is_some_and(|set| set.contains(id));
             let summary = entry.group.filter(|g| g.has_row(agents.len()));
-            let mut focused_task = false;
-            let mut status = workspace.agent_status;
+            let mut status = workspace_status(workspace, &agents);
             if let Some(group) = entry.group.filter(|g| g.folded && summary.is_none()) {
                 if status_priority(group.status) > status_priority(status) {
                     status = group.status;
                 }
             }
-            for agent in &agents {
-                focused_task |= agent.pane.is_some_and(|p| p.focused);
-                if status_priority(agent.status()) > status_priority(status) {
-                    status = agent.status();
-                }
-            }
+            let focused_task = agents
+                .iter()
+                .any(|agent| agent.pane.is_some_and(|p| p.focused));
             let indent = u16::from(machines) * 2;
             let tokens = (config.spaces.rows != default_spaces.rows).then(|| {
                 let mut lines =
@@ -555,7 +653,9 @@ fn rows<'a>(
                 let mut detail = None;
                 let label = if let Some(agent) = node.pane {
                     let pane = panes.get(agent.pane_id.as_str()).copied();
-                    let tab = tabs.get(agent.tab_id.as_str()).copied();
+                    let tab = tabs.get(agent.tab_id.as_str()).copied().filter(|t| {
+                        t.custom_label || tab_counts.get(id).copied().unwrap_or_default() > 1
+                    });
                     let named_tab = tab
                         .filter(|t| t.custom_label)
                         .map(|t| t.label.trim())
@@ -570,11 +670,7 @@ fn rows<'a>(
                         let mut row = agent_sidebar::configured_agent_row(
                             agent,
                             workspace,
-                            tab.filter(|t| {
-                                t.custom_label
-                                    || tab_counts.get(id).copied().unwrap_or_default() > 1
-                            })
-                            .map(|t| t.label.as_str()),
+                            tab.map(|t| t.label.as_str()),
                             pane,
                             config,
                             machines.then_some(ep.label.as_str()),
@@ -625,6 +721,13 @@ fn rows<'a>(
                             .or(session_title.filter(distinct))
                             .filter(|text| *text != tab);
                         tab.to_owned()
+                    } else if let Some(auto) = tab
+                        .filter(|t| compact && node.depth == 0 && !t.custom_label)
+                        .map(|t| t.label.trim())
+                        .filter(distinct)
+                        .filter(|name| *name != label)
+                    {
+                        format!("{auto} · {label}")
                     } else if let Some(tab) = named_tab.filter(|name| {
                         node.depth == 0
                             && task.is_none()

@@ -167,10 +167,29 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     assert!(state.hits.agents.is_empty());
     state.handle_raw_events(vec![click(fold.right() - 1, fold.y)]);
     snap.agents[0].title = Some("Performance".into());
-    state.set_snapshot(Box::new(snap));
+    state.set_snapshot(Box::new(snap.clone()));
     let frame = state.compose(120, 25).unwrap();
     assert_eq!(state.hits.agents[0].0.height, 1);
     assert!(frame_rows(&frame)[3].starts_with("   ◐ Performance"));
+
+    snap.tabs[0].custom_label = false;
+    snap.tabs[0].label = "1".into();
+    let mut second = snap.tabs[0].clone();
+    second.tab_id = "tab_2".into();
+    second.label = "2".into();
+    second.number = 2;
+    second.focused = false;
+    snap.tabs.push(second);
+    let mut agent = snap.agents[0].clone();
+    agent.pane_id = "pane_2".into();
+    agent.tab_id = "tab_2".into();
+    agent.focused = false;
+    snap.panes[1].tab_id = agent.tab_id.clone();
+    snap.agents.push(agent);
+    state.set_snapshot(Box::new(snap));
+    let rows = frame_rows(&state.compose(120, 25).unwrap());
+    assert!(rows[3].starts_with("   ◐ 1 · Performance"));
+    assert!(rows[4].starts_with("   ◐ 2 · Performance"));
 }
 
 #[test]
@@ -201,14 +220,43 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
         agent.agent_status = status;
         snap.workspaces.push(ws);
     }
+    // The parent process can be idle while only its pane-less child is blocked.
+    let mut hidden_task = snap.clone();
+    hidden_task.agents[0].agent_status = AgentStatus::Idle;
+    hidden_task.agent_branches.push(AgentBranch {
+        root_pane_id: "pane_2".into(),
+        tasks: vec![BranchTask {
+            parent: 0,
+            pane_id: None,
+            title: "Need input".into(),
+            status: AgentStatus::Blocked,
+        }],
+    });
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
-    state.set_snapshot(Box::new(snap));
+    state.set_snapshot(Box::new(hidden_task.clone()));
     state.set_pane_surface(surface());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
     assert!(rows[4].starts_with("   Worktrees") && rows[4].contains("? 2 ▸"));
     assert!(rows[5].contains("waiting") && !rows.iter().any(|r| r.contains("quiet")));
+    assert!(rows.iter().any(|r| r.contains("? Need input")));
     assert_eq!(state.hits.workspaces.len(), 2);
     assert_eq!(state.sidebar_agent_targets().len(), 2);
+    state.handle_input_bytes(b"\x02");
+    state.handle_input_bytes(b"w");
+    state.handle_input_bytes(b"\x1b[B");
+    assert_eq!(
+        state.navigate_workspace_id.as_ref().unwrap().workspace_id,
+        "ws_2"
+    );
+    hidden_task.agent_branches.clear();
+    state.set_snapshot(Box::new(hidden_task));
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(rows[5].contains("waiting") && !rows[4].contains('?'));
+    state.handle_input_bytes(b"\x1b");
+    state.compose(110, 30).unwrap();
+    assert_eq!(state.hits.workspaces.len(), 1);
+    state.set_snapshot(Box::new(snap));
+    state.compose(110, 30).unwrap();
     let hit = state.hits.worktree_folds[0].0;
     let expand = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),

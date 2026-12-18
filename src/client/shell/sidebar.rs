@@ -464,7 +464,7 @@ pub(crate) fn workspace_entries(
     snapshot: &ClientShellSnapshot,
     collapsed_groups: &HashSet<String>,
 ) -> Vec<WorkspaceEntry> {
-    grouped_entries(snapshot, collapsed_groups, None)
+    grouped_entries(snapshot, collapsed_groups, None, None, |ws| ws.agent_status)
 }
 
 /// A tree can summarize linked checkouts. Classic only applies explicit folds.
@@ -473,6 +473,8 @@ pub(in crate::client::shell) fn grouped_entries(
     snapshot: &ClientShellSnapshot,
     collapsed_groups: &HashSet<String>,
     expanded: Option<&HashSet<String>>,
+    preview: Option<&str>,
+    status: impl Fn(&ClientShellWorkspace) -> crate::api::schema::AgentStatus,
 ) -> Vec<WorkspaceEntry> {
     use crate::api::schema::AgentStatus;
     let mut members = HashMap::<&str, Vec<usize>>::new();
@@ -542,7 +544,7 @@ pub(in crate::client::shell) fn grouped_entries(
             folded,
             status: children
                 .iter()
-                .map(|&i| snapshot.workspaces[i].agent_status)
+                .map(|&i| status(&snapshot.workspaces[i]))
                 .max_by_key(|s| status_priority(*s))
                 .unwrap_or(AgentStatus::Unknown),
             single_parent,
@@ -558,9 +560,10 @@ pub(in crate::client::shell) fn grouped_entries(
             children.retain(|&i| {
                 let ws = &snapshot.workspaces[i];
                 ws.focused
+                    || preview == Some(ws.workspace_id.as_str())
                     || (!explicit
                         && matches!(
-                            ws.agent_status,
+                            status(ws),
                             AgentStatus::Working | AgentStatus::Blocked | AgentStatus::Done
                         ))
             });

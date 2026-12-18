@@ -373,7 +373,7 @@ impl Row<'_> {
                     AgentStatus::Blocked | AgentStatus::Done | AgentStatus::Working
                 );
                 if *count > 0 && end.saturating_sub(x) >= 5 {
-                    let mut total = if *folded || busy {
+                    let mut total = if *folded || busy || tokens.is_some() {
                         format!("{} {count}", task_mark(*status, config))
                     } else {
                         count.to_string()
