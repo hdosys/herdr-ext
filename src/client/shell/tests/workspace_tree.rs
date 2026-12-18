@@ -128,6 +128,31 @@ fn workspace_tree_keys_respect_bindings_and_reach_non_pane_tasks() {
     state.handle_input_bytes(b"\x1b[H");
     state.compose(90, 8).unwrap();
     assert_eq!(state.workspace_scroll, 0);
+
+    // Re-selecting a focused pane below the viewport after Home is a no-op
+    // on the server: there won't be a new focus snapshot to scroll for us.
+    state.handle_input_bytes(b"\x1b");
+    let mut focused = project();
+    focused.focused_pane_id = Some("pane_3".into());
+    for agent in &mut focused.agents {
+        agent.focused = agent.pane_id == "pane_3";
+    }
+    state.set_snapshot(Box::new(focused));
+    state.compose(90, 8).unwrap();
+    assert!(state.workspace_scroll > 0);
+    state.handle_input_bytes(b"\x02");
+    state.handle_input_bytes(b"w");
+    state.handle_input_bytes(b"\x1b[H");
+    state.handle_input_bytes(b"\x1b");
+    state.compose(90, 8).unwrap();
+    assert_eq!(state.workspace_scroll, 0);
+    let mut outcome = ClientShellInput::default();
+    state.handle_endpoint_navigation(crate::input::KeybindAction::FocusAgent(2), &mut outcome);
+    assert!(outcome.repaint);
+    let frame = state.compose(90, 8).unwrap();
+    assert!(frame_rows(&frame)
+        .iter()
+        .any(|row| row.contains("Read logs")));
 }
 
 #[test]

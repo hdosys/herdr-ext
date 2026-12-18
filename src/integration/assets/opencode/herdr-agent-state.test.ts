@@ -236,6 +236,46 @@ test("retries a lost empty graph on confirmed activity and stops after acknowled
   expect(Number(requestSeq(reports[2]))).toBeGreaterThan(Number(requestSeq(reports[1])));
 });
 
+test("a root event clears the final idle task after a missing selection readback", async () => {
+  selectedTerminalID = "root-terminal";
+  const plugin = await loadPlugin();
+  await plugin.event({ event: { type: "session.created", properties: {
+    info: { id: "worker", parentID: "root-session", title: "Check input" },
+  } } });
+  selectionAvailable = false;
+  await plugin.event(sessionStatusEvent("worker", { type: "idle" }));
+  expect(requests.map(requestMethod)).toEqual(["pane.report_metadata"]);
+  selectionAvailable = true;
+  await plugin.event(sessionStatusEvent("root-session", { type: "idle" }));
+  expect(requestParam(requests[1], "agent_tasks")).toEqual({
+    terminal_id: "root-terminal", session_id: "root-session", tasks: [],
+  });
+});
+
+test("a deleted root can finish a lost clear but cannot reclaim the pane", async () => {
+  selectedTerminalID = "root-terminal";
+  const plugin = await loadPlugin();
+  await plugin.event({ event: { type: "session.created", properties: {
+    info: { id: "worker", parentID: "root-session", title: "Check input" },
+  } } });
+  enqueueResult("pane.report_metadata", { type: "unexpected" });
+  await plugin.event({ event: { type: "session.deleted", properties: { sessionID: "root-session" } } });
+  selectedTerminalID = "reused-pane";
+  await plugin.event(sessionStatusEvent("root-session", { type: "idle" }));
+  expect(requests).toHaveLength(2);
+  selectedTerminalID = "root-terminal";
+  await plugin.event(sessionStatusEvent("root-session", { type: "busy" }));
+  await plugin.event(sessionStatusEvent("root-session", { type: "idle" }));
+  expect(requests.map(requestMethod)).toEqual(Array(3).fill("pane.report_metadata"));
+  expect(requestParam(requests[2], "agent_tasks")).toEqual({
+    terminal_id: "root-terminal", session_id: "root-session", tasks: [],
+  });
+  selectedRootSessionID = "replacement";
+  await plugin.event(sessionStatusEvent("replacement", { type: "busy" }));
+  expect(requests).toHaveLength(4);
+  expect(requestSessionID(requests[3])).toBe("replacement");
+});
+
 test("serializes lifecycle reports", async () => {
   autoAcknowledge = false;
   const plugin = await loadPlugin();

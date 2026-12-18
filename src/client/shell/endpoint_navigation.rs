@@ -226,7 +226,7 @@ impl ClientShellState {
                     // when the endpoint confirms the change, not on dispatch.
                     if target.endpoint_id == self.active_endpoint_id
                         && self.focused_pane_id().as_deref() == Some(target.pane_id.as_str())
-                        && self.workspace_scroll > 0
+                        && self.hits.workspace_max_scroll > 0
                     {
                         self.reveal_focused_workspace = true;
                         outcome.repaint = true;

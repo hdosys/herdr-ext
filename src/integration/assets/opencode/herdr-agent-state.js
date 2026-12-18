@@ -95,6 +95,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
   let rootTerminalID;
   let publishedTasks;
   let pendingTasks;
+  let tasksDirty = false;
   let taskDeliveryUncertain = false;
   let rootIsIdle = false;
   let unscopedErrorBlocked = false;
@@ -686,6 +687,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
   async function publishTasks(clear = false) {
     if (!currentRootSessionID || !rootTerminalID || disposed ||
         (!clear && (disposing || deletedSessions.has(currentRootSessionID)))) return;
+    tasksDirty = false;
     const tasks = [];
     if (!clear) {
       const prompts = new Set(activePrompts.values());
@@ -757,15 +759,26 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
     if (disposing || disposed || pane?.pane_id !== paneID ||
         session?.source !== SOURCE || session?.agent !== AGENT ||
         session?.kind !== "id" || typeof session.value !== "string" ||
-        !session.value || deletedSessions.has(session.value)) {
+        !session.value) {
       return false;
     }
     // The TUI reports selection to Herdr. Server-global events only consume it.
     if (rootTerminalID && rootTerminalID !== pane.terminal_id) return false;
     rootTerminalID = pane.terminal_id;
+    if (deletedSessions.has(session.value)) {
+      // Never reselect a deleted root. Only its final empty report may
+      // still be outstanding, and only on this same terminal and session.
+      if (currentRootSessionID === session.value && taskDeliveryUncertain) {
+        await publishTasks(true);
+        if (currentRootSessionID === session.value && !taskDeliveryUncertain && !pendingTasks) {
+          currentRootSessionID = undefined;
+        }
+      }
+      return false;
+    }
     const changed = currentRootSessionID !== session.value;
     establishRootSession(session.value);
-    if (changed || taskDeliveryUncertain) await publishTasks();
+    if (changed || tasksDirty || taskDeliveryUncertain) await publishTasks();
     return true;
   }
 
@@ -938,12 +951,15 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
         await cleared;
         clearSessionLifecycle(sessionID);
         clearPromptsForSession(sessionID);
-        if (sessionID === currentRootSessionID) currentRootSessionID = undefined;
+        if (sessionID === currentRootSessionID && !taskDeliveryUncertain && !pendingTasks) {
+          currentRootSessionID = undefined;
+        }
         if (!rootDeleted) await publishTasks();
         return;
       }
 
       if (sessionID && deletedSessions.has(sessionID)) {
+        if (sessionID === currentRootSessionID && taskDeliveryUncertain) await syncRootSelection();
         return;
       }
 
@@ -967,6 +983,8 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
           }
           await reconcileChildPane(info.id);
           await publishTasks();
+        } else {
+          tasksDirty = true;
         }
         return;
       }
@@ -998,7 +1016,12 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
           await reportIdleOrConfirmError(currentRootSessionID);
         }
         if (childStatus === "working" && selectionKnown) await reconcileChildPane(sessionID);
-        if (selectionKnown && (childStatus || state)) await publishTasks();
+        if (childStatus || state) {
+          // A failed pane.get skipped delivery altogether. A later root event
+          // must reconcile even when no further child event will arrive.
+          if (selectionKnown) await publishTasks();
+          else tasksDirty = true;
+        }
         return;
       }
 
