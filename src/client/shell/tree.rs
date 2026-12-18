@@ -7,6 +7,9 @@ use crate::protocol::{endpoint::BranchTask, ClientShellAgent};
 
 mod paint;
 
+static DEFAULT_ROWS: std::sync::LazyLock<crate::config::SidebarConfig> =
+    std::sync::LazyLock::new(crate::config::SidebarConfig::default);
+
 // In the tree, project and machine names are already headers. A plain
 // identity row followed by task labels belongs under that header, not in a
 // second copy of it. Styled tokens and other user-defined content stay intact.
@@ -15,6 +18,52 @@ fn is_project_task_layout(rows: &[Vec<crate::config::AgentSidebarToken>]) -> boo
     matches!(rows, [header, tab, pane]
         if matches!(header.as_slice(), [StateIcon, Workspace] | [StateIcon, Machine, Workspace])
         && tab.as_slice() == [Tab] && pane.as_slice() == [Pane])
+}
+
+// With only one real agent, a linked checkout needs one target, not a second
+// expandable heading containing the checkout directory again. Arbitrary
+// templates, extra agents and descendant tasks still need their own rows.
+fn inline_worktree<'a>(
+    entry: WorkspaceEntry,
+    agents: &[Agent<'a>],
+    config: &ClientShellConfig,
+) -> Option<&'a ClientShellAgent> {
+    use crate::config::SpaceSidebarToken as S;
+    let [node] = agents else { return None };
+    if !entry.indented || node.has_children || node.depth != 0 {
+        return None;
+    }
+    let agent = node.pane?;
+    let kind = agent
+        .agent
+        .as_deref()
+        .and_then(crate::detect::parse_agent_label);
+    let rows = config.agents.rows_for_agent(kind);
+    let simple_agent = is_project_task_layout(rows) || rows == &DEFAULT_ROWS.agents.rows;
+    let simple_space = config.spaces.rows == DEFAULT_ROWS.spaces.rows
+        || matches!(config.spaces.rows.as_slice(), [line] if matches!(line.as_slice(),
+            [S::StateIcon, S::Workspace] | [S::StateIcon, S::Workspace, S::GitStatus] | [S::Workspace]));
+    (simple_agent && simple_space).then_some(agent)
+}
+
+fn checkout_label(ws: &ClientShellWorkspace) -> &str {
+    if ws.custom_label {
+        return &ws.label;
+    }
+    ws.branch
+        .as_deref()
+        .map(|branch| branch.strip_prefix("worktree/").unwrap_or(branch))
+        .unwrap_or_else(|| ws.label.strip_prefix("worktree-").unwrap_or(&ws.label))
+}
+
+fn session_title(agent: &ClientShellAgent) -> Option<&str> {
+    agent
+        .terminal_title_stripped
+        .as_deref()
+        .filter(|_| agent.agent.as_deref() == Some("opencode"))
+        .and_then(|title| title.strip_prefix("OC | "))
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
 }
 
 struct Agent<'a> {
@@ -342,14 +391,53 @@ impl ClientShellState {
     }
 
     pub(super) fn toggle_agent_fold(&mut self, endpoint: ClientEndpointId, workspace: String) {
-        if !self
-            .endpoints
-            .iter()
-            .find(|ep| ep.endpoint_id == endpoint && ep.status == ClientEndpointStatus::Online)
-            .and_then(|ep| ep.snapshot.as_deref())
-            .is_some_and(|snapshot| snapshot.agents.iter().any(|a| a.workspace_id == workspace))
-        {
+        let Some((index, ep)) = self.endpoints.iter().enumerate().find(|(_, ep)| {
+            ep.endpoint_id == endpoint && ep.status == ClientEndpointStatus::Online
+        }) else {
             return;
+        };
+        let Some(snapshot) = ep.snapshot.as_deref() else {
+            return;
+        };
+        let Some(ws) = snapshot
+            .workspaces
+            .iter()
+            .find(|ws| ws.workspace_id == workspace)
+        else {
+            return;
+        };
+        if !snapshot.agents.iter().any(|a| a.workspace_id == workspace) {
+            return;
+        }
+        if ws.worktree.as_ref().is_some_and(|w| w.is_linked_worktree) {
+            let ranked = aggregate_agent_rows(
+                &self.endpoints,
+                &self.active_endpoint_id,
+                self.config.agent_panel_sort,
+            );
+            let groups = groups(&self.endpoints, &self.active_endpoint_id, ranked);
+            let Some(agents) = groups.get(&(index, workspace.as_str())) else {
+                return;
+            };
+            let empty = HashSet::new();
+            let collapsed = self
+                .collapsed_groups_for_endpoint(&endpoint)
+                .unwrap_or(&empty);
+            let Some(entry) = tree_entries(
+                snapshot,
+                collapsed,
+                ep,
+                index,
+                &groups,
+                self.tree_selection(),
+            )
+            .into_iter()
+            .find(|e| snapshot.workspaces[e.index].workspace_id == workspace) else {
+                return;
+            };
+            if inline_worktree(entry, agents, &self.config).is_some() {
+                return;
+            }
         }
         let folded = self.folded_agents.entry(endpoint).or_default();
         if !folded.remove(&workspace) {
@@ -466,21 +554,23 @@ impl ClientShellState {
                 .unwrap_or(&empty);
             for entry in tree_entries(snapshot, collapsed, ep, index, &groups, selected) {
                 let id = snapshot.workspaces[entry.index].workspace_id.as_str();
+                let Some(agents) = groups.get(&(index, id)) else {
+                    continue;
+                };
                 if self
                     .folded_agents
                     .get(&ep.endpoint_id)
                     .is_some_and(|set| set.contains(id))
+                    && inline_worktree(entry, agents, &self.config).is_none()
                 {
                     continue;
                 }
-                if let Some(agents) = groups.get(&(index, id)) {
-                    targets.extend(agents.iter().filter(|row| row.pane.is_some()).map(|row| {
-                        AggregateAgentTarget {
-                            endpoint_id: ep.endpoint_id.clone(),
-                            pane_id: row.target.into(),
-                        }
-                    }));
-                }
+                targets.extend(agents.iter().filter(|row| row.pane.is_some()).map(|row| {
+                    AggregateAgentTarget {
+                        endpoint_id: ep.endpoint_id.clone(),
+                        pane_id: row.target.into(),
+                    }
+                }));
             }
         }
         targets
@@ -515,6 +605,12 @@ impl WorktreeGroup {
 enum Item<'a> {
     Machine,
     Worktrees(WorktreeGroup),
+    Checkout {
+        entry: WorkspaceEntry,
+        agent: &'a ClientShellAgent,
+        title: Option<&'a str>,
+        label: &'a str,
+    },
     Workspace {
         entry: WorkspaceEntry,
         status: AgentStatus,
@@ -557,8 +653,6 @@ fn rows<'a>(
     let mut groups = groups(state.endpoints, state.active_endpoint_id, ranked);
     let mut rows = Vec::new();
     let empty = HashSet::new();
-    let default_agents = crate::config::AgentsSidebarConfig::default();
-    let default_spaces = SpacesSidebarConfig::default();
     for index in order {
         let ep = &state.endpoints[index];
         if machines {
@@ -604,6 +698,44 @@ fn rows<'a>(
             let workspace = &snapshot.workspaces[entry.index];
             let id = workspace.workspace_id.as_str();
             let agents = groups.remove(&(index, id)).unwrap_or_default();
+            let indent = u16::from(machines) * 2;
+            if let Some(agent) = inline_worktree(entry, &agents, config) {
+                let label = checkout_label(workspace);
+                let title = [
+                    agent.title.as_deref(),
+                    panes
+                        .get(agent.pane_id.as_str())
+                        .and_then(|p| p.label.as_deref()),
+                    tabs.get(agent.tab_id.as_str())
+                        .filter(|t| t.custom_label)
+                        .map(|t| t.label.as_str()),
+                    session_title(agent),
+                    agent.display_agent.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .find(|title| {
+                    !title.is_empty()
+                        && *title != label
+                        && *title != workspace.label
+                        && Some(*title) != workspace.branch.as_deref()
+                        && title.strip_prefix("worktree-") != Some(label)
+                        && Some(*title) != agent.agent.as_deref()
+                });
+                rows.push(Row {
+                    endpoint: ep,
+                    workspace: Some(workspace),
+                    indent,
+                    item: Item::Checkout {
+                        entry,
+                        agent,
+                        title,
+                        label,
+                    },
+                });
+                continue;
+            }
             let folded = state
                 .folded_agents
                 .get(&ep.endpoint_id)
@@ -618,8 +750,7 @@ fn rows<'a>(
             let focused_task = agents
                 .iter()
                 .any(|agent| agent.pane.is_some_and(|p| p.focused));
-            let indent = u16::from(machines) * 2;
-            let tokens = (config.spaces.rows != default_spaces.rows).then(|| {
+            let tokens = (config.spaces.rows != DEFAULT_ROWS.spaces.rows).then(|| {
                 let mut lines =
                     sidebar::workspace_rows(workspace, status, entry.indented, &config.spaces);
                 // A plain leading state icon belongs to the right-hand summary.
@@ -666,7 +797,7 @@ fn rows<'a>(
                         .and_then(crate::detect::parse_agent_label);
                     let configured = config.agents.rows_for_agent(kind);
                     let compact = is_project_task_layout(configured);
-                    if !compact && configured != &default_agents.rows {
+                    if !compact && configured != &DEFAULT_ROWS.agents.rows {
                         let mut row = agent_sidebar::configured_agent_row(
                             agent,
                             workspace,
@@ -683,13 +814,7 @@ fn rows<'a>(
                     // A selected OpenCode session can set OSC before its first
                     // lifecycle report makes hook-scoped metadata visible.
                     // This is a label only, never evidence of a parent edge.
-                    let session_title = agent
-                        .terminal_title_stripped
-                        .as_deref()
-                        .filter(|_| agent.agent.as_deref() == Some("opencode"))
-                        .and_then(|title| title.strip_prefix("OC | "))
-                        .map(str::trim)
-                        .filter(|title| !title.is_empty());
+                    let session_title = session_title(agent);
                     let distinct = |title: &&str| !title.is_empty() && *title != workspace.label;
                     let task = agent
                         .title
@@ -802,8 +927,10 @@ pub(super) fn render(
             |(i, row)| match (&row.item, rows.get(i + 1).map(|next| &next.item)) {
                 (Item::Machine, _) => 0,
                 (previous, Some(Item::Workspace { entry, .. })) if !entry.indented => {
-                    let separate = matches!(previous, Item::Agent { .. } | Item::Worktrees(_))
-                        || matches!(previous, Item::Workspace { entry, .. } if entry.indented);
+                    let separate = matches!(
+                        previous,
+                        Item::Agent { .. } | Item::Worktrees(_) | Item::Checkout { .. }
+                    ) || matches!(previous, Item::Workspace { entry, .. } if entry.indented);
                     config.spaces.row_gap.max(u16::from(separate))
                 }
                 (Item::Agent { .. }, Some(Item::Agent { .. })) => config.agents.row_gap,
@@ -835,7 +962,7 @@ pub(super) fn render(
                 let ws = row.workspace?;
                 let endpoint = &row.endpoint.endpoint_id;
                 if let Some(target) = selected {
-                    return (matches!(row.item, Item::Workspace { .. })
+                    return (matches!(row.item, Item::Workspace { .. } | Item::Checkout { .. })
                         && target.matches(endpoint, &ws.workspace_id))
                     .then_some(index);
                 }
@@ -843,7 +970,7 @@ pub(super) fn render(
                     return None;
                 }
                 match &row.item {
-                    Item::Workspace { .. } => workspace = Some(index),
+                    Item::Workspace { .. } | Item::Checkout { .. } => workspace = Some(index),
                     Item::Agent { node, .. }
                         if node.pane.is_some() && Some(node.target) == focused_pane =>
                     {

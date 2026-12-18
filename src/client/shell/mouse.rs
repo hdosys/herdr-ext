@@ -2156,6 +2156,28 @@ impl ClientShellState {
                     self.persist_chrome_preferences(outcome);
                     return;
                 }
+                // A single-agent checkout doubles as its workspace row. Prefer
+                // the pane for left clicks; right click still targets the repo.
+                if self.handle_endpoint_agent_click(point, outcome) {
+                    return;
+                }
+                if let Some((_, pane_id)) = self
+                    .hits
+                    .agents
+                    .iter()
+                    .find(|(rect, _)| super::contains(*rect, point))
+                {
+                    if self.tree_active() && !self.endpoint_is_online(&self.active_endpoint_id) {
+                        return;
+                    }
+                    self.push_endpoint_method(
+                        crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {
+                            pane_id: pane_id.clone(),
+                        }),
+                        outcome,
+                    );
+                    return;
+                }
                 let workspace_press = self
                     .hits
                     .workspaces
@@ -2201,27 +2223,6 @@ impl ClientShellState {
                     .flatten();
                 if let Some(tab_press) = tab_press {
                     self.tab_press = Some(tab_press);
-                    return;
-                }
-                if self.handle_endpoint_agent_click(point, outcome) {
-                    return;
-                }
-                let agent_pane_id = self
-                    .hits
-                    .agents
-                    .iter()
-                    .find(|(rect, _)| super::contains(*rect, point))
-                    .map(|(_, pane_id)| pane_id.clone());
-                if let Some(pane_id) = agent_pane_id {
-                    if self.tree_active() && !self.endpoint_is_online(&self.active_endpoint_id) {
-                        return;
-                    }
-                    self.push_endpoint_method(
-                        crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {
-                            pane_id,
-                        }),
-                        outcome,
-                    );
                     return;
                 }
                 let scrollbar_hit = self

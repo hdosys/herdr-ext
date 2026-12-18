@@ -210,6 +210,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
         ws.workspace_id = format!("ws_{number}");
         ws.focused = false;
         ws.worktree.as_mut().unwrap().is_linked_worktree = true;
+        ws.label = format!("worktree-{name}");
         ws.branch = Some(format!("worktree/{name}"));
         let agent = snap
             .agents
@@ -218,6 +219,9 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
             .unwrap();
         agent.workspace_id = ws.workspace_id.clone();
         agent.agent_status = status;
+        if number == 3 {
+            agent.title = Some(ws.label.clone());
+        }
         snap.workspaces.push(ws);
     }
     // The parent process can be idle while only its pane-less child is blocked.
@@ -251,7 +255,8 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     hidden_task.agent_branches.clear();
     state.set_snapshot(Box::new(hidden_task));
     let rows = frame_rows(&state.compose(110, 30).unwrap());
-    assert!(rows[5].contains("waiting") && !rows[4].contains('?'));
+    assert!(rows[5].contains("○ Check input") && rows[6].contains("waiting"));
+    assert!(!rows[4].contains('?'));
     state.handle_input_bytes(b"\x1b");
     state.compose(110, 30).unwrap();
     assert_eq!(state.hits.workspaces.len(), 1);
@@ -269,6 +274,35 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     assert!(rows[4].contains("? 2 ▾") && rows.iter().any(|r| r.contains("quiet")));
     assert_eq!(state.hits.workspaces.len(), 3);
     assert_eq!(state.sidebar_agent_targets().len(), 3);
+    assert!(rows[5].starts_with("   ├─? Check input") && rows[6].starts_with("       waiting"));
+    assert!(rows[7].starts_with("   └─○ quiet"));
+    assert!(!rows.iter().any(|r| r.contains("worktree-quiet")));
+    assert_eq!(
+        state.hits.agent_folds.len(),
+        1,
+        "only the main project has a list"
+    );
+    let child = state.hits.workspaces[1].rect;
+    assert_eq!(child.height, 2);
+    let click = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 8,
+        row: child.bottom() - 1,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    assert!(
+        matches!(click.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, crate::api::schema::Method::PaneFocus(p) if p.pane_id == "pane_2"))
+    );
+    assert!(state.workspace_press.is_none());
+    assert_eq!(
+        state.active_endpoint_workspace_at((8, child.y)).as_deref(),
+        Some("ws_2")
+    );
+    state.sidebar_width = 42;
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(rows[5].starts_with("   ├─? Check input · waiting"));
+    assert_eq!(state.hits.workspaces[1].rect.height, 1);
     state.handle_input_bytes(b"\x02");
     state.handle_input_bytes(b"w");
     let collapse = state.handle_input_bytes(b"t");

@@ -183,10 +183,28 @@ fn split_title(label: &str, width: u16) -> (&str, &str) {
     (label[..split].trim_end(), label[split..].trim_start())
 }
 
+fn checkout_width(width: u16, indent: u16) -> u16 {
+    width.saturating_sub(indent + 7)
+}
+
+fn checkout_wraps(title: &str, label: &str, width: u16) -> bool {
+    display_width(title)
+        .saturating_add(3)
+        .saturating_add(display_width(label))
+        > width
+}
+
 impl Row<'_> {
     pub(super) fn height(&self, width: u16) -> u16 {
         match &self.item {
             Item::Machine | Item::Worktrees(_) => 1,
+            Item::Checkout { title, label, .. } => {
+                1 + u16::from(
+                    title.is_some_and(|t| {
+                        checkout_wraps(t, label, checkout_width(width, self.indent))
+                    }),
+                )
+            }
             Item::Workspace { tokens, .. } => {
                 tokens.as_ref().map_or(1, |rows| rows.len().max(1) as u16)
             }
@@ -234,6 +252,17 @@ impl Row<'_> {
             return;
         }
         let y = area.y;
+        let add_agent_hit = |hits: &mut ShellHitMap, pane: &str| {
+            if ep.status != ClientEndpointStatus::Online {
+                return;
+            }
+            if state.endpoints.len() == 1 {
+                hits.agents.push((rect, pane.into()));
+            } else {
+                hits.endpoint_agents
+                    .push((rect, ep.endpoint_id.clone(), pane.into()));
+            }
+        };
         match &self.item {
             Item::Machine => {
                 let closed = state.collapsed_endpoints.contains(&ep.endpoint_id);
@@ -295,6 +324,98 @@ impl Row<'_> {
                 // The input handler checks online status before toggling.
                 hits.worktree_folds
                     .push((rect, ep.endpoint_id.clone(), repo.key.clone()));
+            }
+            Item::Checkout {
+                entry,
+                agent,
+                title,
+                label,
+            } => {
+                let Some(ws) = self.workspace else { return };
+                let selected = state
+                    .selected_workspace_id
+                    .is_some_and(|target| target.matches(&ep.endpoint_id, &ws.workspace_id));
+                let focused = active && ws.focused;
+                let bg = if selected {
+                    sidebar::workspace_selection_background(palette)
+                } else if focused {
+                    sidebar::workspace_active_background(
+                        palette,
+                        state.selected_workspace_id.is_some(),
+                    )
+                } else {
+                    palette.sidebar_bg
+                };
+                buffer.set_style(rect, Style::default().bg(bg));
+                let status = agent.agent_status;
+                let mut style = Style::default().fg(task_color(status, palette, bg));
+                if focused || selected || status == AgentStatus::Blocked {
+                    style = style.add_modifier(Modifier::BOLD);
+                }
+                let x = render::put_segment(
+                    buffer,
+                    area.x + 1,
+                    y,
+                    area.right(),
+                    if entry.last_child {
+                        "  └─"
+                    } else {
+                        "  ├─"
+                    },
+                    muted,
+                );
+                put_text(
+                    buffer,
+                    x,
+                    y,
+                    area.right().saturating_sub(x).min(1),
+                    task_mark(status, config),
+                    style,
+                );
+                let width = checkout_width(rect.width, self.indent);
+                let start = x + 2;
+                let text = title.unwrap_or(label);
+                put_text(
+                    buffer,
+                    start,
+                    y,
+                    width,
+                    &crate::ui::truncate_end(text, width.into()),
+                    style,
+                );
+                if title.is_some() {
+                    let secondary = Style::default().fg(task_color(AgentStatus::Idle, palette, bg));
+                    if !checkout_wraps(text, label, width) {
+                        let used = display_width(text);
+                        put_text(
+                            buffer,
+                            start + used,
+                            y,
+                            width - used,
+                            &format!(" · {label}"),
+                            secondary,
+                        );
+                    } else if rect.height > 1 {
+                        put_text(
+                            buffer,
+                            start,
+                            y + 1,
+                            width,
+                            &crate::ui::truncate_end(label, width.into()),
+                            secondary,
+                        );
+                    }
+                }
+                // This is one display row with a real agent target and a
+                // workspace identity for navigation and the context menu.
+                hits.workspaces.push(WorkspaceHit {
+                    rect,
+                    endpoint_id: ep.endpoint_id.clone(),
+                    workspace_id: ws.workspace_id.clone(),
+                    indented: true,
+                    group_toggle: None,
+                });
+                add_agent_hit(hits, &agent.pane_id);
             }
             Item::Workspace {
                 entry,
@@ -657,17 +778,7 @@ impl Row<'_> {
                         );
                     }
                 }
-                if ep.status == ClientEndpointStatus::Online {
-                    if state.endpoints.len() == 1 {
-                        hits.agents.push((rect, node.target.into()));
-                    } else {
-                        hits.endpoint_agents.push((
-                            rect,
-                            ep.endpoint_id.clone(),
-                            node.target.into(),
-                        ));
-                    }
-                }
+                add_agent_hit(hits, node.target);
             }
         }
         if ep.status != ClientEndpointStatus::Online {
