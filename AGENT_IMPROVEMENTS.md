@@ -24,8 +24,12 @@ configuration repository.
   A width-only change missed the two-minute goal: 11m47s from first observation
   to handoff, including about five minutes for discovery, editing and restoring
   build inputs, then 338s for Candidate (292s Cargo, 28s packaging, 8s probe)
-  and 27s of additional job wait. Reusing the Cargo target alone did not prevent
-  recompilation of the native VT dependency from a fresh guest checkout. Have the
+  and 27s of additional job wait. The status-color edit also recompiled the VT
+  dependency: 19m44s from first measurement to handoff, including about 13m for
+  preparation, editing and review, 359s for Candidate (313s Cargo, 25s packaging,
+  9s probe) and 27s of additional job wait. Limit discovery to the renderer and
+  its existing style helpers before handoff. Reusing the Cargo target alone did
+  not prevent recompilation from a fresh guest checkout. Have the
   existing Sandbox provisioner supply a source-compatible Zig and CRT pair at stable
   guest-local paths, then compare two ordinary edits before adopting any additional
   cache. Keep source, toolchain and package checks intact.

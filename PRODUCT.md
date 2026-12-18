@@ -358,9 +358,16 @@ applies. Drag the divider to resize the expanded sidebar from 18 to 64 columns
 by default. Explicit `[ui]` settings `sidebar_min_width` and `sidebar_max_width`
 still take precedence. The client always leaves room for the terminal.
 
+Default tree rows use the theme's status colors for the entire title, including
+wrapped lines. `?` and bold text flag work that needs attention, `✓` marks an
+unseen completion, `●` (or `◐` in symbol mode) means working, `○` means idle
+and `·` means unknown. Idle and unknown titles use subdued text. The marks work
+without color or an icon font. Custom agent rows keep their own formatting.
+
 Click the arrow beside a workspace to fold its agents without changing focus.
-The count includes the agents and tasks in the current view even when folded. `!` signals
-blocked work and `✓` signals completion. In workspace navigation (default `Ctrl+B`,
+The folded header shows the highest-priority status beside the total number of
+agents and tasks in the current view. For example, `? 4` means at least one of
+four entries needs attention. In workspace navigation (default `Ctrl+B`,
 then `w`), use `↑`/`↓` to select a workspace, `Space` to fold or expand, and
 `Enter` to focus. `Page Up`, `Page Down`, `Home` and `End` scroll the tree without
 changing the selection. Configured bindings take precedence. To restore separate
