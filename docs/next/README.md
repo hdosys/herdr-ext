@@ -90,6 +90,17 @@ When equivalent behavior reaches the reviewed upstream base, its fork implementa
 
 The [changelog](https://github.com/hdosys/herdr-ext/blob/master/CHANGELOG.md) records when each improvement shipped. The [patch inventory](https://github.com/hdosys/herdr-ext/blob/master/patches/delta/README.md) identifies current responsibility and reviewed source, with original author credit retained in each mailbox.
 
+### Current development candidate
+
+These upstream fixes are in [development](https://github.com/hdosys/herdr-ext/commit/cd4537121ecee94010ea9dae292a16777d34c1ef), not in a published Herdr Extended release:
+
+- [Slow clients](https://github.com/herdrdev/herdr/issues/5471) keep only the latest pending screen state. If reliable messages exceed the per-client limit, the server disconnects that client.
+- [Busy servers](https://github.com/herdrdev/herdr/issues/4721) have up to 60 seconds to send the first snapshot. Established connections keep their usual health checks.
+- [Windows SSH](https://github.com/herdrdev/herdr/issues/3701) uses larger private pipe buffers so bursts of terminal output are less likely to delay typing.
+- [Windows worktree removal](https://github.com/herdrdev/herdr/pull/6093) reports a removal already in progress before checking for unsaved changes.
+- [Large Linux sessions](https://github.com/herdrdev/herdr/pull/6107) can reap exited shells even when the blocking thread pool is busy. Unix handoff also retries interrupted reads.
+- [SSH connections using tcsh](https://github.com/herdrdev/herdr/issues/4258) preserve the ready marker that separates login banners from session output.
+
 ## Install
 
 ### Requirements and installation choices
