@@ -47,13 +47,17 @@ fn inline_worktree<'a>(
 }
 
 fn checkout_label(ws: &ClientShellWorkspace) -> &str {
-    if ws.custom_label {
-        return &ws.label;
-    }
     ws.branch
         .as_deref()
         .map(|branch| branch.strip_prefix("worktree/").unwrap_or(branch))
-        .unwrap_or_else(|| ws.label.strip_prefix("worktree-").unwrap_or(&ws.label))
+        .filter(|branch| !branch.is_empty())
+        .unwrap_or_else(|| {
+            if ws.custom_label {
+                &ws.label
+            } else {
+                ws.label.strip_prefix("worktree-").unwrap_or(&ws.label)
+            }
+        })
 }
 
 fn session_title(agent: &ClientShellAgent) -> Option<&str> {
@@ -703,13 +707,14 @@ fn rows<'a>(
                 let label = checkout_label(workspace);
                 let title = [
                     agent.title.as_deref(),
+                    session_title(agent),
                     panes
                         .get(agent.pane_id.as_str())
                         .and_then(|p| p.label.as_deref()),
+                    workspace.custom_label.then_some(workspace.label.as_str()),
                     tabs.get(agent.tab_id.as_str())
                         .filter(|t| t.custom_label)
                         .map(|t| t.label.as_str()),
-                    session_title(agent),
                     agent.display_agent.as_deref(),
                 ]
                 .into_iter()
@@ -718,7 +723,7 @@ fn rows<'a>(
                 .find(|title| {
                     !title.is_empty()
                         && *title != label
-                        && *title != workspace.label
+                        && (workspace.custom_label || *title != workspace.label)
                         && Some(*title) != workspace.branch.as_deref()
                         && title.strip_prefix("worktree-") != Some(label)
                         && Some(*title) != agent.agent.as_deref()

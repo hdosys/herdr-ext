@@ -236,7 +236,8 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
             status: AgentStatus::Blocked,
         }],
     });
-    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    let config: Config = toml::from_str("[keys]\nfocus_agent = 'prefix+alt+1..9'").unwrap();
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&config));
     state.set_snapshot(Box::new(hidden_task.clone()));
     state.set_pane_surface(surface());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
@@ -253,14 +254,35 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
         "ws_2"
     );
     hidden_task.agent_branches.clear();
-    state.set_snapshot(Box::new(hidden_task));
+    state.set_snapshot(Box::new(hidden_task.clone()));
     let rows = frame_rows(&state.compose(110, 30).unwrap());
     assert!(rows[5].contains("○ Check input") && rows[6].contains("waiting"));
     assert!(!rows[4].contains('?'));
-    state.handle_input_bytes(b"\x1b");
+    // The preview is the only reason this idle checkout is still at index 2.
+    // Leaving preview before dispatch must not remove or shift that target.
+    let jump = state.handle_input_bytes(b"2");
+    assert!(
+        matches!(jump.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, crate::api::schema::Method::WorkspaceFocus(p) if p.workspace_id == "ws_2"))
+    );
+    assert_eq!(state.mode, ClientShellMode::Terminal);
     state.compose(110, 30).unwrap();
     assert_eq!(state.hits.workspaces.len(), 1);
-    state.set_snapshot(Box::new(snap));
+    state.set_snapshot(Box::new(snap.clone()));
+    state.handle_input_bytes(b"\x02");
+    state.handle_input_bytes(b"w");
+    state.handle_input_bytes(b"\x1b[B");
+    state.set_snapshot(Box::new(hidden_task));
+    state.compose(110, 30).unwrap();
+    let jump = state.handle_raw_events(vec![RawInputEvent::Key(crate::input::TerminalKey::new(
+        KeyCode::Char('2'),
+        KeyModifiers::ALT,
+    ))]);
+    assert!(
+        matches!(jump.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, crate::api::schema::Method::PaneFocus(p) if p.pane_id == "pane_2"))
+    );
+    state.set_snapshot(Box::new(snap.clone()));
     state.compose(110, 30).unwrap();
     let hit = state.hits.worktree_folds[0].0;
     let expand = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
@@ -303,12 +325,25 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     let rows = frame_rows(&state.compose(110, 30).unwrap());
     assert!(rows[5].starts_with("   ├─? Check input · waiting"));
     assert_eq!(state.hits.workspaces[1].rect.height, 1);
+    snap.workspaces[1].custom_label = true;
+    snap.workspaces[1].label = "Investigation".into();
+    snap.tabs[0].custom_label = true;
+    snap.tabs[0].label = "Review".into();
+    snap.agents[0].title = None;
+    snap.agents[0].terminal_title_stripped = Some("OC | Diagnose timeout".into());
+    state.set_snapshot(Box::new(snap));
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(rows
+        .iter()
+        .any(|r| r.starts_with("   ├─? Diagnose timeout · waiting")));
     state.handle_input_bytes(b"\x02");
     state.handle_input_bytes(b"w");
     let collapse = state.handle_input_bytes(b"t");
     assert!(collapse.repaint && collapse.actions.is_empty());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
-    assert!(rows[4].contains("? 2 ▸"));
+    assert!(rows
+        .iter()
+        .any(|r| r.starts_with("   Worktrees") && r.contains("? 2 ▸")));
     assert_eq!(state.hits.workspaces.len(), 1);
     assert_eq!(state.sidebar_agent_targets().len(), 1);
     state.handle_input_bytes(b"t");

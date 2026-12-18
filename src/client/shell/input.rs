@@ -814,20 +814,11 @@ impl ClientShellState {
                 (KeyCode::Char(digit), KeyModifiers::empty()),
             )
         }) {
-            let valid = self.snapshot.as_deref().is_some_and(|snapshot| {
-                self.navigation_workspace_entries(snapshot)
-                    .get(index)
-                    .is_some()
-            });
-            if valid {
-                self.mode = ClientShellMode::Terminal;
-                self.navigate_workspace_id = None;
-                self.record_binding(
-                    KeybindMatch::Action(KeybindAction::SwitchWorkspace(index)),
-                    outcome,
-                );
-                outcome.repaint = true;
-            }
+            self.record_navigate_binding(
+                KeybindMatch::Action(KeybindAction::SwitchWorkspace(index)),
+                false,
+                outcome,
+            );
             return;
         }
 
@@ -954,7 +945,20 @@ impl ClientShellState {
         } else if let KeybindMatch::Action(KeybindAction::CyclePanePrevious) = binding {
             self.cycle_pane(true, outcome);
         } else {
-            if !preserve_navigate {
+            // Navigation can keep an idle checkout in the visible order. Resolve
+            // against that same order before leaving the preview and folding it.
+            let uses_display_order = matches!(
+                binding,
+                KeybindMatch::Action(
+                    KeybindAction::SwitchWorkspace(_)
+                        | KeybindAction::PreviousWorkspace
+                        | KeybindAction::NextWorkspace
+                        | KeybindAction::FocusAgent(_)
+                        | KeybindAction::PreviousAgent
+                        | KeybindAction::NextAgent
+                )
+            );
+            if !preserve_navigate && !uses_display_order {
                 self.mode = ClientShellMode::Terminal;
             }
             self.record_binding(binding, outcome);
