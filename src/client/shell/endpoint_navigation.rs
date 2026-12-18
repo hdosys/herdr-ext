@@ -2,6 +2,9 @@ use super::*;
 
 impl ClientShellState {
     pub(super) fn active_endpoint_workspace_at(&self, point: (u16, u16)) -> Option<String> {
+        if self.tree_active() && !self.endpoint_is_online(&self.active_endpoint_id) {
+            return None;
+        }
         self.hits
             .workspaces
             .iter()
@@ -127,8 +130,7 @@ impl ClientShellState {
             KeybindAction::PreviousWorkspace | KeybindAction::NextWorkspace
         ) {
             let workspaces = self
-                .endpoints
-                .iter()
+                .workspace_endpoints()
                 .filter(|endpoint| endpoint.status == ClientEndpointStatus::Online)
                 .flat_map(|endpoint| {
                     endpoint
@@ -220,7 +222,15 @@ impl ClientShellState {
             ) {
                 if tree_agents {
                     outcome.repaint |= clearing_highlight;
-                    // Reveal on confirmed focus, not on speculatively queued requests.
+                    // A no-op focus won't send a new snapshot. Otherwise reveal
+                    // when the endpoint confirms the change, not on dispatch.
+                    if target.endpoint_id == self.active_endpoint_id
+                        && self.focused_pane_id().as_deref() == Some(target.pane_id.as_str())
+                        && self.workspace_scroll > 0
+                    {
+                        self.reveal_focused_workspace = true;
+                        outcome.repaint = true;
+                    }
                     return true;
                 } else if target.endpoint_id == self.active_endpoint_id {
                     self.reveal_endpoint_agent(

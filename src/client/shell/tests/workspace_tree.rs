@@ -22,7 +22,12 @@ fn project() -> ClientShellSnapshot {
     // Physical split order is deliberately not the launch order.
     snap.agents = vec![
         agent("pane_2", "Check input"),
-        agent("pane_1", "Ship release"),
+        ClientShellAgent {
+            name: Some("opencode-p1".into()),
+            title: None,
+            terminal_title_stripped: Some("OC | Ship release".into()),
+            ..agent("pane_1", "")
+        },
         agent("pane_3", "Read logs"),
     ];
     let template = snap.panes[0].clone();
@@ -191,4 +196,27 @@ fn workspace_tree_never_borrows_a_sibling_machine_or_ambiguous_parent() {
     state.compose(106, 28).unwrap();
     assert_eq!(state.hits.endpoint_agents.len(), 3);
     assert_eq!(state.sidebar_agent_targets().len(), 3);
+    let remote_rect = state
+        .hits
+        .workspaces
+        .iter()
+        .find(|hit| hit.endpoint_id == id)
+        .unwrap()
+        .rect;
+    let events = [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ]
+    .into_iter()
+    .map(|kind| {
+        RawInputEvent::Mouse(MouseEvent {
+            kind,
+            column: remote_rect.x + 5,
+            row: remote_rect.y,
+            modifiers: KeyModifiers::NONE,
+        })
+    })
+    .collect();
+    let click = state.handle_raw_events(events);
+    assert!(click.actions.is_empty() && click.requests.is_empty());
 }

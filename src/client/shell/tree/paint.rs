@@ -107,7 +107,7 @@ fn guides(node: &Agent<'_>, width: u16) -> (usize, u16) {
     (node.depth.min(levels), step)
 }
 
-fn title_lines(label: &str, width: u16) -> (&str, &str) {
+fn split_title(label: &str, width: u16) -> (&str, &str) {
     let width = usize::from(width);
     if width == 0 || label.width() <= width {
         return (label, "");
@@ -145,7 +145,17 @@ impl Row<'_> {
                 let inner = width.saturating_sub(self.indent);
                 let (levels, step) = guides(node, inner);
                 let available = inner.saturating_sub(3 + step * (levels as u16 + 1));
-                1 + u16::from(display_width(label) > available && available > 0)
+                if available == 0 || display_width(label) <= available {
+                    1
+                } else if available < 12
+                    && display_width(split_title(label, available).1) > available
+                {
+                    // A narrow, deep branch may only have room for one word
+                    // per line. Keep short task phrases distinguishable.
+                    3
+                } else {
+                    2
+                }
             }
         }
     }
@@ -372,15 +382,15 @@ impl Row<'_> {
                         }
                     }
                 }
-                if ep.status == ClientEndpointStatus::Online {
-                    hits.workspaces.push(WorkspaceHit {
-                        rect,
-                        endpoint_id: ep.endpoint_id.clone(),
-                        workspace_id: ws.workspace_id.clone(),
-                        indented: entry.indented,
-                        group_toggle,
-                    });
-                }
+                // Preserve visible geometry, including dim cached rows, so an
+                // offline workspace still excludes foreign drag destinations.
+                hits.workspaces.push(WorkspaceHit {
+                    rect,
+                    endpoint_id: ep.endpoint_id.clone(),
+                    workspace_id: ws.workspace_id.clone(),
+                    indented: entry.indented,
+                    group_toggle,
+                });
             }
             Item::Agent {
                 node,
@@ -471,7 +481,6 @@ impl Row<'_> {
                     );
                     let start = icon_x + 2;
                     let width = area.right().saturating_sub(start);
-                    let (first, rest) = title_lines(label, width);
                     let style = if focused {
                         Style::default()
                             .fg(palette.text)
@@ -483,26 +492,21 @@ impl Row<'_> {
                     } else {
                         Style::default().fg(palette.subtext0)
                     };
-                    if area.height == 1 && !rest.is_empty() {
-                        put_text(
-                            buffer,
-                            start,
-                            y,
-                            width,
-                            &crate::ui::truncate_end(label, width.into()),
-                            style,
-                        );
-                    } else {
-                        put_text(buffer, start, y, width, first, style);
-                        if !rest.is_empty() {
+                    let mut rest = label.as_str();
+                    for line in 0..area.height {
+                        if line + 1 == area.height {
                             put_text(
                                 buffer,
                                 start,
-                                y + 1,
+                                y + line,
                                 width,
                                 &crate::ui::truncate_end(rest, width.into()),
                                 style,
                             );
+                        } else {
+                            let (text, next) = split_title(rest, width);
+                            put_text(buffer, start, y + line, width, text, style);
+                            rest = next;
                         }
                     }
                 }

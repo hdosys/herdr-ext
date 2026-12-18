@@ -123,12 +123,15 @@ pub(super) fn render_mode_bar(
                             .extend([("PgUp/Dn".to_owned(), key), (" scroll  ".to_owned(), base)]);
                     }
                 }
-                segments.extend([
-                    ("tab".to_owned(), key),
-                    (" pane  ".to_owned(), base),
-                    (prefix_rhs(&keybinds.keybinds.help), key),
-                    (" keybinds".to_owned(), base),
-                ]);
+                segments.extend([("tab".to_owned(), key), (" pane  ".to_owned(), base)]);
+                let help = prefix_rhs(&keybinds.keybinds.help);
+                let used: usize = segments.iter().map(|(text, _)| text.width()).sum();
+                let room = usize::from(bar.width)
+                    .saturating_sub(used + help.width() + if update_available { 13 } else { 0 });
+                if room >= 5 {
+                    let label = if room >= 9 { " keybinds" } else { " help" };
+                    segments.extend([(help, key), (label.to_owned(), base)]);
+                }
             }
             ClientShellMode::Resize => {
                 segments.extend([

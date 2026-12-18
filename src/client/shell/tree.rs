@@ -1,5 +1,5 @@
 //! One row order for the expanded desktop sidebar, its scroll track and agent keys.
-use super::aggregate_navigation::{aggregate_agent_rows, AggregateAgentTarget};
+use super::aggregate_navigation::{aggregate_agent_rows, AggregateAgentRow, AggregateAgentTarget};
 use super::render::{display_width, put_right_text, put_text, ShellRenderState};
 use super::*;
 use crate::api::schema::AgentStatus;
@@ -32,12 +32,49 @@ impl Agent<'_> {
 
 type Groups<'a> = HashMap<(usize, &'a str), Vec<Agent<'a>>>;
 
+// Grouped is stable catalog order. Only an explicit rank (priority or a
+// sorted agent view) moves a machine, as a whole, to its first matching agent.
+fn machine_order(
+    endpoints: &[ClientShellEndpoint],
+    active: &ClientEndpointId,
+    config: &ClientShellConfig,
+    ranked: Option<&[AggregateAgentRow<'_>]>,
+) -> Vec<usize> {
+    let mut order: Vec<_> = (0..endpoints.len()).collect();
+    if order.len() < 2 {
+        return order;
+    }
+    let sorted = config.agent_panel_sort == crate::config::AgentPanelSortConfig::Priority
+        || endpoints
+            .iter()
+            .find(|ep| &ep.endpoint_id == active)
+            .and_then(ClientShellState::endpoint_agent_view)
+            .is_some_and(|view| matches!(view, Ok(Some(v)) if !v.sort.is_empty()));
+    if sorted {
+        let rows;
+        let ranked = match ranked {
+            Some(ranked) => ranked,
+            None => {
+                rows = aggregate_agent_rows(endpoints, active, config.agent_panel_sort);
+                &rows
+            }
+        };
+        let mut first = vec![usize::MAX; order.len()];
+        for (rank, row) in ranked.iter().enumerate().rev() {
+            if !row.endpoint.stale() {
+                first[row.endpoint.endpoint_index] = rank;
+            }
+        }
+        order.sort_by_key(|index| first[*index]);
+    }
+    order
+}
+
 fn groups<'a>(
     endpoints: &'a [ClientShellEndpoint],
     active: &ClientEndpointId,
-    config: &ClientShellConfig,
+    rows: Vec<AggregateAgentRow<'a>>,
 ) -> Groups<'a> {
-    let rows = aggregate_agent_rows(endpoints, active, config.agent_panel_sort);
     let mut groups = Groups::new();
     let mut branches = HashMap::new();
     let mut attached = HashMap::new();
@@ -195,6 +232,20 @@ fn groups<'a>(
 }
 
 impl ClientShellState {
+    pub(super) fn workspace_endpoints(&self) -> impl Iterator<Item = &ClientShellEndpoint> {
+        let order = if self.tree_active() {
+            machine_order(
+                &self.endpoints,
+                &self.active_endpoint_id,
+                &self.config,
+                None,
+            )
+        } else {
+            (0..self.endpoints.len()).collect()
+        };
+        order.into_iter().map(|index| &self.endpoints[index])
+    }
+
     pub(super) fn tree_active(&self) -> bool {
         self.config.sidebar_layout == SidebarLayout::Tree
             && !self.sidebar_collapsed
@@ -263,10 +314,22 @@ impl ClientShellState {
                 self.config.agent_panel_sort,
             );
         }
-        let groups = groups(&self.endpoints, &self.active_endpoint_id, &self.config);
+        let ranked = aggregate_agent_rows(
+            &self.endpoints,
+            &self.active_endpoint_id,
+            self.config.agent_panel_sort,
+        );
+        let order = machine_order(
+            &self.endpoints,
+            &self.active_endpoint_id,
+            &self.config,
+            Some(&ranked),
+        );
+        let groups = groups(&self.endpoints, &self.active_endpoint_id, ranked);
         let mut targets = Vec::new();
         let empty = HashSet::new();
-        for (index, ep) in self.endpoints.iter().enumerate() {
+        for index in order {
+            let ep = &self.endpoints[index];
             let Some(snapshot) = ep.snapshot.as_deref() else {
                 continue;
             };
@@ -349,12 +412,24 @@ fn rows<'a>(
     config: &ClientShellConfig,
     machines: bool,
 ) -> Vec<Row<'a>> {
-    let mut groups = groups(state.endpoints, state.active_endpoint_id, config);
+    let ranked = aggregate_agent_rows(
+        state.endpoints,
+        state.active_endpoint_id,
+        config.agent_panel_sort,
+    );
+    let order = machine_order(
+        state.endpoints,
+        state.active_endpoint_id,
+        config,
+        Some(&ranked),
+    );
+    let mut groups = groups(state.endpoints, state.active_endpoint_id, ranked);
     let mut rows = Vec::new();
     let empty = HashSet::new();
     let default_agents = crate::config::AgentsSidebarConfig::default();
     let default_spaces = SpacesSidebarConfig::default();
-    for (index, ep) in state.endpoints.iter().enumerate() {
+    for index in order {
+        let ep = &state.endpoints[index];
         if machines {
             rows.push(Row {
                 endpoint: ep,
@@ -448,6 +523,16 @@ fn rows<'a>(
                         row.status = node.status();
                         custom = Some(row);
                     }
+                    // A selected OpenCode session can set OSC before its first
+                    // lifecycle report makes hook-scoped metadata visible.
+                    // This is a label only, never evidence of a parent edge.
+                    let session_title = agent
+                        .terminal_title_stripped
+                        .as_deref()
+                        .filter(|_| agent.agent.as_deref() == Some("opencode"))
+                        .and_then(|title| title.strip_prefix("OC | "))
+                        .map(str::trim)
+                        .filter(|title| !title.is_empty());
                     let task = agent
                         .title
                         .as_deref()
@@ -455,20 +540,15 @@ fn rows<'a>(
                     let label = task
                         .or(agent.display_agent.as_deref())
                         .or_else(|| pane.and_then(|p| p.label.as_deref()))
+                        .or(session_title)
                         .or(agent.name.as_deref())
                         .or(named_tab)
                         .or(agent.agent.as_deref())
                         .or(agent.terminal_title_stripped.as_deref())
                         .unwrap_or(node.target);
-                    let label = if agent.agent.as_deref() == Some("opencode") {
-                        label
-                            .strip_prefix("OC | ")
-                            .filter(|text| !text.is_empty())
-                            .unwrap_or(label)
-                    } else {
-                        label
-                    };
-                    if let Some(tab) = named_tab.filter(|name| task.is_none() && *name != label) {
+                    if let Some(tab) = named_tab
+                        .filter(|name| task.is_none() && session_title.is_none() && *name != label)
+                    {
                         format!("{label} · {tab}")
                     } else {
                         label.to_owned()
@@ -508,7 +588,7 @@ pub(super) fn render(
     render::render_sidebar_background(buffer, area, palette);
     hits.sidebar_divider = Rect::new(area.right() - 1, area.y, 1, area.height);
     let content = Rect::new(area.x, area.y, area.width.saturating_sub(1), area.height);
-    let machines = state.endpoints.len() > 1 || active.is_none();
+    let machines = state.endpoints.len() > 1;
     paint::chrome(buffer, content, machines, active, config, state, hits);
     let body = Rect::new(
         content.x,
@@ -551,15 +631,33 @@ pub(super) fn render(
     if navigation || reveal {
         let selected = state.selected_workspace_id;
         let focused_pane = active.and_then(|snapshot| snapshot.focused_pane_id.as_deref());
-        let target = rows.iter().position(|row| {
-            let Some(ws) = row.workspace else { return false };
-            if let Some(target) = selected {
-                return matches!(row.item, Item::Workspace {..}) && target.matches(&row.endpoint.endpoint_id, &ws.workspace_id);
-            }
-            &row.endpoint.endpoint_id == state.active_endpoint_id && ws.focused &&
-                matches!(&row.item, Item::Agent { node, .. } if node.pane.is_some() && Some(node.target) == focused_pane)
-        }).or_else(|| rows.iter().position(|row| matches!(row.item, Item::Workspace { .. })
-            && &row.endpoint.endpoint_id == state.active_endpoint_id && row.workspace.is_some_and(|ws| ws.focused)));
+        let mut workspace = None;
+        let target = rows
+            .iter()
+            .enumerate()
+            .find_map(|(index, row)| {
+                let ws = row.workspace?;
+                let endpoint = &row.endpoint.endpoint_id;
+                if let Some(target) = selected {
+                    return (matches!(row.item, Item::Workspace { .. })
+                        && target.matches(endpoint, &ws.workspace_id))
+                    .then_some(index);
+                }
+                if endpoint != state.active_endpoint_id || !ws.focused {
+                    return None;
+                }
+                match &row.item {
+                    Item::Workspace { .. } => workspace = Some(index),
+                    Item::Agent { node, .. }
+                        if node.pane.is_some() && Some(node.target) == focused_pane =>
+                    {
+                        return Some(index)
+                    }
+                    _ => {}
+                }
+                None
+            })
+            .or(workspace);
         if let Some(target) = target {
             *state.workspace_scroll = scroll::list_scroll_start_to_reveal(
                 &heights,

@@ -2132,6 +2132,9 @@ impl ClientShellState {
                     super::contains(*rect, point).then(|| (hit.endpoint_id.clone(), key.clone()))
                 });
                 if let Some((endpoint_id, key)) = group_toggle {
+                    if self.tree_active() && !self.endpoint_is_online(&endpoint_id) {
+                        return;
+                    }
                     self.toggle_collapsed_group(&endpoint_id, key);
                     outcome.repaint = true;
                     self.persist_chrome_preferences(outcome);
@@ -2149,6 +2152,10 @@ impl ClientShellState {
                         start_row: mouse.row,
                     });
                 if let Some(workspace_press) = workspace_press {
+                    if self.tree_active() && !self.endpoint_is_online(&workspace_press.endpoint_id)
+                    {
+                        return;
+                    }
                     self.workspace_press = Some(workspace_press);
                     return;
                 }

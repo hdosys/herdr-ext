@@ -101,7 +101,7 @@ impl ClientShellState {
         let surface_available = self.snapshot.is_some() && self.pane_surface.is_some();
         let empty_collapsed_groups = HashSet::new();
         let mut targets = Vec::new();
-        for endpoint in &self.endpoints {
+        for endpoint in self.workspace_endpoints() {
             if endpoint.status != ClientEndpointStatus::Online {
                 continue;
             }
