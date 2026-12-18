@@ -353,6 +353,11 @@ adds a machine level only for multiple machines. Grouped order stays stable as
 statuses change. Priority and sorted agent views can reorder whole machines and
 the agents within each workspace. The compact rail and mobile switcher are unchanged.
 
+Both Tree and Classic start at 26 columns unless a configured or saved width
+applies. Drag the divider to resize the expanded sidebar from 18 to 64 columns
+by default. Explicit `[ui]` settings `sidebar_min_width` and `sidebar_max_width`
+still take precedence. The client always leaves room for the terminal.
+
 Click the arrow beside a workspace to fold its agents without changing focus.
 The count includes the agents and tasks in the current view even when folded. `!` signals
 blocked work and `✓` signals completion. In workspace navigation (default `Ctrl+B`,

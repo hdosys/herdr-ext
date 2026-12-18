@@ -20,6 +20,16 @@ configuration repository.
 
 ## Proposals
 
+- **Status: proposed. Reuse verified native inputs for small Candidate changes.**
+  A width-only change missed the two-minute goal: 11m47s from first observation
+  to handoff, including about five minutes for discovery, editing and restoring
+  build inputs, then 338s for Candidate (292s Cargo, 28s packaging, 8s probe)
+  and 27s of additional job wait. Reusing the Cargo target alone did not prevent
+  recompilation of the native VT dependency from a fresh guest checkout. Have the
+  existing Sandbox provisioner supply a source-compatible Zig and CRT pair at stable
+  guest-local paths, then compare two ordinary edits before adopting any additional
+  cache. Keep source, toolchain and package checks intact.
+
 - **Status: proposed. Identify surviving build descendants before changing timeouts.**
   Windows Candidate finished package validation, native startup and its own cleanup
   in 128 seconds, but the outer job still reached its 288-second deadline. A focused

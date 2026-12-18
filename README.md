@@ -92,7 +92,9 @@ The [changelog](https://github.com/hdosys/herdr-ext/blob/master/CHANGELOG.md) re
 
 ### Current development candidate
 
-The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/96dc626197e2f7b2bf7b46515118d8d373e19268) shows agents and live OpenCode tasks under their workspace by default, even with an existing config. Click the workspace arrow to fold the list without losing its count or attention indicator. With the default bindings, press `Ctrl+B`, then `w`, select a workspace with `↑`/`↓` and press `Space` to fold or expand it. `Page Up`, `Page Down`, `Home` and `End` scroll the tree.
+The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/353e6ff86a56f0a333863d3dffd0fec3322024f1) shows agents and live OpenCode tasks under their workspace by default, even with an existing config. Click the workspace arrow to fold the list without losing its count or attention indicator. With the default bindings, press `Ctrl+B`, then `w`, select a workspace with `↑`/`↓` and press `Space` to fold or expand it. `Page Up`, `Page Down`, `Home` and `End` scroll the tree.
+
+Drag the sidebar divider to expand either layout to **64 columns** by default. The starting width remains 26. If you already set `sidebar_max_width` under `[ui]`, your value takes precedence.
 
 For nested tasks, use the matching Herdr server, run `herdr integration install opencode` from this build and start new OpenCode processes. Reinstall even if an earlier candidate already reports v32. Clicking a task without its own pane focuses the nearest ancestor with a pane. To return to separate Spaces and Agents panels, set the following in the client config and reload it:
 
