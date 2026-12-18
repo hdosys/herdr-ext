@@ -1393,6 +1393,58 @@
           ],
           "type": "object"
         },
+        "AgentTask": {
+          "properties": {
+            "pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "parent_session_id": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/schemas/request/$defs/PaneAgentState"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id",
+            "parent_session_id",
+            "title",
+            "state"
+          ],
+          "type": "object"
+        },
+        "AgentTaskReport": {
+          "description": "A complete, parent-before-child report for one selected terminal session.",
+          "properties": {
+            "session_id": {
+              "type": "string"
+            },
+            "tasks": {
+              "items": {
+                "$ref": "#/schemas/request/$defs/AgentTask"
+              },
+              "type": "array"
+            },
+            "terminal_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "terminal_id",
+            "session_id",
+            "tasks"
+          ],
+          "type": "object"
+        },
         "AgentViewBuiltinField": {
           "enum": [
             "status",
@@ -3007,6 +3059,16 @@
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "agent_tasks": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/AgentTaskReport"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "applies_to_source": {
@@ -6633,6 +6695,12 @@
             "tab_id": {
               "type": "string"
             },
+            "tasks": {
+              "items": {
+                "$ref": "#/schemas/success_response/$defs/AgentTask"
+              },
+              "type": "array"
+            },
             "terminal_id": {
               "type": "string"
             },
@@ -6779,6 +6847,35 @@
             "unknown"
           ],
           "type": "string"
+        },
+        "AgentTask": {
+          "properties": {
+            "pane_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "parent_session_id": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/schemas/success_response/$defs/PaneAgentState"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id",
+            "parent_session_id",
+            "title",
+            "state"
+          ],
+          "type": "object"
         },
         "ClientWindowTitleReason": {
           "enum": [
@@ -7788,6 +7885,15 @@
           ],
           "type": "string"
         },
+        "PaneAgentState": {
+          "enum": [
+            "idle",
+            "working",
+            "blocked",
+            "unknown"
+          ],
+          "type": "string"
+        },
         "PaneDirection": {
           "enum": [
             "left",
@@ -8282,6 +8388,9 @@
             "pane_id": {
               "type": "string"
             },
+            "shell_available": {
+              "type": "boolean"
+            },
             "shell_pid": {
               "format": "uint32",
               "minimum": 0,
@@ -8289,6 +8398,9 @@
                 "integer",
                 "null"
               ]
+            },
+            "terminal_id": {
+              "type": "string"
             },
             "tty": {
               "type": [
@@ -8298,7 +8410,9 @@
             }
           },
           "required": [
-            "pane_id"
+            "pane_id",
+            "terminal_id",
+            "shell_available"
           ],
           "type": "object"
         },

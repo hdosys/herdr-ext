@@ -132,24 +132,30 @@ pub(super) fn aggregate_agent_rows<'a>(
 
     let mut rows = cached_endpoint_snapshots(endpoints)
         .flat_map(|endpoint| {
-            super::agent_sidebar::ordered_agent_pane_ids(endpoint.snapshot, sort)
-                .into_iter()
-                .filter_map(move |pane_id| {
-                    let agent = endpoint
-                        .snapshot
-                        .agents
-                        .iter()
-                        .find(|agent| agent.pane_id == pane_id)?;
-                    Some(AggregateAgentRow {
-                        recency: endpoint
-                            .agent_recency
-                            .get(&pane_id)
-                            .copied()
-                            .unwrap_or_default(),
-                        endpoint,
-                        agent,
-                    })
-                })
+            let snapshot = endpoint.snapshot;
+            let projected = if snapshot.agent_view_label.is_some() {
+                let by_pane: HashMap<_, _> = snapshot
+                    .agents
+                    .iter()
+                    .map(|agent| (agent.pane_id.as_str(), agent))
+                    .collect();
+                snapshot
+                    .agent_order
+                    .iter()
+                    .filter_map(|id| by_pane.get(id.as_str()).copied())
+                    .collect()
+            } else {
+                snapshot.agents.iter().collect::<Vec<_>>()
+            };
+            projected.into_iter().map(move |agent| AggregateAgentRow {
+                recency: endpoint
+                    .agent_recency
+                    .get(&agent.pane_id)
+                    .copied()
+                    .unwrap_or_default(),
+                endpoint,
+                agent,
+            })
         })
         .collect::<Vec<_>>();
     sort_aggregate_rows(&mut rows, sort);

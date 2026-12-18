@@ -54,6 +54,21 @@ impl EffectivePresentation {
 }
 
 impl TerminalState {
+    // A pane number may be reused, and a live terminal may switch sessions. Never
+    // carry an old root's work across either transition, even for one snapshot.
+    pub(crate) fn owns_agent_tasks(&self, report: &crate::api::schema::AgentTaskReport) -> bool {
+        self.id.as_str() == report.terminal_id
+            && self.effective_agent_label() == Some("opencode")
+            && self.current_session_identity_for_persistence().is_some_and(
+                |(source, label, kind, id)| {
+                    source == "herdr:opencode"
+                        && label == "opencode"
+                        && kind == crate::agent_resume::AgentSessionRefKind::Id
+                        && id == report.session_id
+                },
+            )
+    }
+
     pub(crate) fn metadata_report_sequence_is_fresh(&self, source: &str, seq: Option<u64>) -> bool {
         crate::metadata_tokens::sequence_is_fresh(&self.metadata_report_sequences, source, seq)
     }

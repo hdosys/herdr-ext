@@ -72,11 +72,20 @@ impl ClientShellState {
         match crate::config::load_live_config() {
             Ok(loaded) => {
                 let agent_panel_sort = self.config.agent_panel_sort;
+                let old_layout = self.config.sidebar_layout;
                 let diagnostics = self.config.apply_live_config(
                     &loaded.config,
                     &loaded.diagnostics,
                     &loaded.invalid_sections,
                 );
+                if self.config.sidebar_layout != old_layout {
+                    self.workspace_scroll = 0;
+                    self.agent_scroll = 0;
+                    self.reveal_focused_workspace = true;
+                    self.hits = ShellHitMap::default();
+                    self.chrome_drag = None;
+                    self.workspace_press = None;
+                }
                 self.discard_disabled_completions(std::time::Instant::now());
                 if let Some(appearance) = self.host_appearance {
                     self.config.palette = crate::app::client_palette_for_appearance(
@@ -115,6 +124,7 @@ impl ClientShellConfig {
         let theme_runtime = crate::app::client_theme_runtime_from_config(config);
         Self {
             sidebar_width: config.ui.sidebar_width,
+            sidebar_layout: config.ui.sidebar.layout,
             sidebar_min_width: config.ui.sidebar_min_width,
             sidebar_max_width: config.ui.sidebar_max_width,
             sidebar_start_collapsed: config.ui.sidebar_start_collapsed,
@@ -350,6 +360,7 @@ impl ClientShellConfig {
                 let ui = &config.ui;
                 diagnostics.extend(ui.sound.diagnostics());
                 self.sidebar_width = ui.sidebar_width;
+                self.sidebar_layout = ui.sidebar.layout;
                 self.sidebar_min_width = ui.sidebar_min_width;
                 self.sidebar_max_width = ui.sidebar_max_width;
                 self.sidebar_collapsed_mode = ui.sidebar_collapsed_mode;

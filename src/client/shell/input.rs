@@ -779,6 +779,22 @@ impl ClientShellState {
             self.accept_navigate_workspace(outcome);
             return;
         }
+        if code == KeyCode::Char(' ')
+            && modifiers.is_empty()
+            && self.tree_active()
+            && crate::input::resolve_prefix_binding(&self.config.keybinds.keybinds, key).is_none()
+        {
+            if let Some(target) = self
+                .navigate_workspace_id
+                .clone()
+                .filter(|target| self.navigation_target_valid(target))
+            {
+                self.toggle_agent_fold(target.endpoint_id, target.workspace_id);
+                self.reveal_navigation_workspace = true;
+                outcome.repaint = true;
+            }
+            return;
+        }
         if self.workspace_preview_action_blocked() {
             // Bindings cannot run against a foreign preview, so Ctrl+[ has
             // nothing to lose to and cancels here the same way Esc does.
@@ -983,13 +999,7 @@ impl ClientShellState {
                 })
                 .is_some(),
             KeybindMatch::Action(KeybindAction::FocusAgent(index)) => {
-                super::aggregate_navigation::online_agent_targets(
-                    &self.endpoints,
-                    &self.active_endpoint_id,
-                    self.config.agent_panel_sort,
-                )
-                .get(*index)
-                .is_some()
+                self.sidebar_agent_targets().get(*index).is_some()
             }
             _ => true,
         }

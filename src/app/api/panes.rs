@@ -1726,6 +1726,22 @@ impl App {
             Ok(source) => source,
             Err(message) => return encode_error(id, "invalid_metadata_source", message),
         };
+        let mut agent_tasks = params.agent_tasks;
+        if let Some(report) = &mut agent_tasks {
+            if source != "herdr:opencode:tasks"
+                || agent_label.as_deref() != Some("opencode")
+                || params.applies_to_source.as_deref() != Some("herdr:opencode")
+                || params.seq.is_none()
+                || params.ttl_ms.is_some()
+                || !valid_agent_tasks(report)
+            {
+                return encode_error(
+                    id,
+                    "invalid_agent_tasks",
+                    "expected a bounded tree from the active session",
+                );
+            }
+        }
         let raw_title_set = params.title.is_some();
         let raw_display_agent_set = params.display_agent.is_some();
         let raw_state_labels_set = !params.state_labels.is_empty();
@@ -1774,6 +1790,7 @@ impl App {
             && display_agent.is_none()
             && state_labels.is_empty()
             && tokens.is_none()
+            && agent_tasks.is_none()
             && !params.clear_title
             && !params.clear_display_agent
             && !params.clear_state_labels
@@ -1812,6 +1829,16 @@ impl App {
         if !terminal.metadata_report_sequence_is_fresh(&source, params.seq) {
             return encode_success(id, ResponseResult::Ok {});
         }
+        if agent_tasks
+            .as_ref()
+            .is_some_and(|report| !terminal.owns_agent_tasks(report))
+        {
+            return encode_error(
+                id,
+                "stale_agent_tasks",
+                "terminal or selected agent session changed",
+            );
+        }
         let metadata_agent = crate::terminal::TerminalState::metadata_report_agent(
             &source,
             agent_label.as_deref(),
@@ -1845,6 +1872,15 @@ impl App {
                 );
             }
         }
+        let tasks_changed = agent_tasks.is_some_and(|report| {
+            let next = (!report.tasks.is_empty()).then_some(report);
+            if next == terminal.agent_tasks {
+                return false;
+            }
+            terminal.agent_tasks = next;
+            terminal.revision = terminal.revision.saturating_add(1);
+            true
+        });
         let token_changed = tokens.is_some_and(|tokens| {
             let changed = terminal
                 .metadata_tokens
@@ -1871,8 +1907,13 @@ impl App {
                 ttl,
             });
         }
+        if tasks_changed {
+            self.render_dirty.request_generic();
+        }
         if token_changed {
             self.sync_agent_metadata_deadline();
+        }
+        if token_changed || tasks_changed {
             self.emit_pane_updated(ws_idx, pane_id);
         }
 
@@ -2064,6 +2105,29 @@ impl App {
 
         encode_success(id, ResponseResult::Ok {})
     }
+}
+
+fn valid_agent_tasks(report: &mut crate::api::schema::AgentTaskReport) -> bool {
+    if report.tasks.len() > 64 {
+        return false;
+    }
+    let mut known = std::collections::HashSet::from([report.session_id.as_str()]);
+    for task in &mut report.tasks {
+        if !known.contains(task.parent_session_id.as_str())
+            || !known.insert(task.session_id.as_str())
+            || task.session_id.is_empty()
+            || task.session_id.len() > 128
+            || task.session_id.chars().any(char::is_control)
+            || task.pane_id.as_ref().is_some_and(|id| {
+                id.is_empty() || id.len() > 128 || id.chars().any(char::is_control)
+            })
+        {
+            return false;
+        }
+        task.title = normalize_presentation_text(Some(std::mem::take(&mut task.title)))
+            .unwrap_or_else(|| "Subagent".into());
+    }
+    true
 }
 
 fn normalize_presentation_text(value: Option<String>) -> Option<String> {
@@ -2446,6 +2510,7 @@ mod tests {
         PaneReportMetadataParams {
             pane_id,
             source: "user:metadata.test-1".into(),
+            agent_tasks: None,
             agent: None,
             applies_to_source: None,
             title: Some("activity".into()),

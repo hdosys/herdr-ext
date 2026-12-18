@@ -1656,6 +1656,7 @@ fn pane_report_metadata(args: &[String]) -> std::io::Result<i32> {
     super::send_ok_request(Method::PaneReportMetadata(PaneReportMetadataParams {
         pane_id,
         source,
+        agent_tasks: None,
         agent,
         applies_to_source,
         title,

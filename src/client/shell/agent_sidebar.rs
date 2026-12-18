@@ -272,6 +272,19 @@ pub(super) fn agent_row(
     let tab_label = tab
         .filter(|tab| tab_count > 1 || tab.custom_label)
         .map(|tab| tab.label.as_str());
+    Some(configured_agent_row(
+        agent, workspace, tab_label, pane, config, machine,
+    ))
+}
+
+pub(super) fn configured_agent_row(
+    agent: &crate::protocol::ClientShellAgent,
+    workspace: &ClientShellWorkspace,
+    tab_label: Option<&str>,
+    pane: Option<&crate::protocol::ClientShellPane>,
+    config: &ClientShellConfig,
+    machine: Option<&str>,
+) -> AgentRow {
     let agent_label = agent
         .display_agent
         .as_deref()
@@ -315,12 +328,12 @@ pub(super) fn agent_row(
         },
         state_text,
     );
-    Some(AgentRow {
+    AgentRow {
         pane_id: agent.pane_id.clone(),
         status: agent.agent_status,
         focused: agent.focused,
         rows,
-    })
+    }
 }
 
 pub(super) fn render_agent_row(

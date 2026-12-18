@@ -3,6 +3,70 @@ use ratatui::layout::Rect;
 use crate::app;
 use crate::protocol::{self, FrameData};
 
+fn agent_branches(
+    agents: &[crate::api::schema::AgentInfo],
+) -> Vec<protocol::endpoint::AgentBranch> {
+    use crate::api::schema::{AgentStatus, PaneAgentState};
+    use protocol::endpoint::{AgentBranch, BranchTask};
+    use std::collections::HashMap;
+
+    if agents.iter().all(|agent| agent.tasks.is_empty()) {
+        return Vec::new();
+    }
+    let panes: HashMap<_, _> = agents
+        .iter()
+        .map(|agent| (agent.pane_id.as_str(), agent))
+        .collect();
+    let mut branches = Vec::new();
+    for root in agents.iter().filter(|agent| !agent.tasks.is_empty()) {
+        let Some(session) = &root.agent_session else {
+            continue;
+        };
+        let mut positions = HashMap::from([(session.value.as_str(), 0)]);
+        let mut tasks = Vec::with_capacity(root.tasks.len());
+        for task in &root.tasks {
+            let Some(&parent) = positions.get(task.parent_session_id.as_str()) else {
+                continue;
+            };
+            // Only the split's exact target with the matching selected session
+            // can become an actionable child. A stale ID is not a focus target.
+            let pane_id = task
+                .pane_id
+                .as_deref()
+                .and_then(|id| panes.get(id))
+                .filter(|agent| {
+                    agent.workspace_id == root.workspace_id
+                        && agent.agent == root.agent
+                        && agent.agent_session.as_ref().is_some_and(|child| {
+                            child.source == session.source
+                                && child.agent == session.agent
+                                && child.kind == session.kind
+                                && child.value == task.session_id
+                        })
+                })
+                .map(|agent| agent.pane_id.clone());
+            let status = match task.state {
+                PaneAgentState::Idle => AgentStatus::Idle,
+                PaneAgentState::Working => AgentStatus::Working,
+                PaneAgentState::Blocked => AgentStatus::Blocked,
+                PaneAgentState::Unknown => AgentStatus::Unknown,
+            };
+            tasks.push(BranchTask {
+                parent,
+                pane_id,
+                title: task.title.clone(),
+                status,
+            });
+            positions.insert(task.session_id.as_str(), tasks.len());
+        }
+        branches.push(AgentBranch {
+            root_pane_id: root.pane_id.clone(),
+            tasks,
+        });
+    }
+    branches
+}
+
 #[cfg(test)]
 pub(super) fn snapshot(
     app: &app::App,
@@ -148,6 +212,7 @@ pub(super) fn snapshot_with_completions(
             }
         })
         .collect();
+    let agent_branches = agent_branches(&snapshot.agents);
     let agents = snapshot
         .agents
         .into_iter()
@@ -246,6 +311,7 @@ pub(super) fn snapshot_with_completions(
 
     let shell = protocol::endpoint::ShellSnapshot {
         tab_bar_right_spans,
+        agent_branches,
         core: protocol::ClientShellSnapshot {
             boot_id: boot_id.to_owned(),
             revision,

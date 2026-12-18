@@ -1,0 +1,472 @@
+use super::*;
+use unicode_segmentation::UnicodeSegmentation;
+
+pub(super) fn chrome(
+    buffer: &mut Buffer,
+    area: Rect,
+    machines: bool,
+    active: Option<&ClientShellSnapshot>,
+    config: &ClientShellConfig,
+    state: &ShellRenderState<'_>,
+    hits: &mut ShellHitMap,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let palette = &config.palette;
+    let muted = Style::default().fg(palette.overlay0);
+    let header = if machines { " machines" } else { " spaces" };
+    let view = active.and_then(|s| s.agent_view_label.as_deref());
+    let sort = view.unwrap_or(match config.agent_panel_sort {
+        crate::config::AgentPanelSortConfig::Spaces => "grouped",
+        crate::config::AgentPanelSortConfig::Priority => "priority",
+    });
+    let sort_width = display_width(sort).min(area.width.saturating_sub(display_width(header) + 1));
+    put_text(
+        buffer,
+        area.x,
+        area.y,
+        area.width,
+        header,
+        muted.add_modifier(Modifier::BOLD),
+    );
+    let sort_rect = Rect::new(area.right() - sort_width, area.y, sort_width, 1);
+    put_text(
+        buffer,
+        sort_rect.x,
+        sort_rect.y,
+        sort_rect.width,
+        &crate::ui::truncate_end(sort, sort_width.into()),
+        if view.is_some() {
+            muted.fg(palette.accent)
+        } else {
+            muted
+        },
+    );
+    if view.is_none() && config.mouse_capture {
+        hits.agent_sort_toggle = sort_rect;
+    }
+    if area.height < 2 {
+        return;
+    }
+    if area.height > 2 {
+        put_text(
+            buffer,
+            area.x,
+            area.y + 1,
+            area.width,
+            &"─".repeat(area.width.into()),
+            muted.fg(palette.surface_dim),
+        );
+    }
+    let y = area.bottom() - 1;
+    hits.sidebar_toggle = Rect::new(area.right() - 1, y, 1, 1);
+    put_text(buffer, hits.sidebar_toggle.x, y, 1, "«", muted);
+    if !config.mouse_capture {
+        return;
+    }
+    let attention = active.is_some_and(global_menu::global_menu_attention);
+    let menu = if attention { "● menu" } else { "menu" };
+    let menu_width = display_width(menu).min(area.width.saturating_sub(2));
+    let right = area.right().saturating_sub(2 + menu_width).max(area.x);
+    hits.global_launcher = Rect::new(right, y, menu_width, 1);
+    put_text(
+        buffer,
+        right,
+        y,
+        menu_width,
+        menu,
+        if attention {
+            muted.fg(palette.accent)
+        } else {
+            muted
+        },
+    );
+    let new = if machines {
+        format!(" new · {}", endpoint_sidebar::active_endpoint_label(state))
+    } else {
+        " new".into()
+    };
+    let width = display_width(&new).min(right.saturating_sub(area.x + 1));
+    hits.new_workspace = Rect::new(area.x, y, width, 1);
+    put_text(
+        buffer,
+        area.x,
+        y,
+        width,
+        &crate::ui::truncate_end(&new, width.into()),
+        muted,
+    );
+}
+
+// Keep the last few edges when the panel narrows. One rail takes two cells,
+// never a whole level of whitespace on both sides of the actual task text.
+fn indent_depth(node: &Agent<'_>, width: u16) -> usize {
+    node.depth
+        .min(usize::from(width.saturating_sub(14) / 2).clamp(1, 4))
+}
+
+fn title_lines(label: &str, width: u16) -> (&str, &str) {
+    let width = usize::from(width);
+    if width == 0 || label.width() <= width {
+        return (label, "");
+    }
+    let mut used = 0;
+    let mut split = 0;
+    let mut word = None;
+    for (i, glyph) in label.grapheme_indices(true) {
+        if glyph.trim().is_empty() && used * 2 >= width {
+            word = Some(i);
+        }
+        used += glyph.width();
+        if used > width {
+            break;
+        }
+        split = i + glyph.len();
+    }
+    if let Some(i) =
+        word.filter(|i| label[*i..].trim_start().width() <= width || label[split..].width() > width)
+    {
+        split = i;
+    }
+    (label[..split].trim_end(), label[split..].trim_start())
+}
+
+impl Row<'_> {
+    pub(super) fn height(&self, width: u16) -> u16 {
+        match &self.item {
+            Item::Machine => 1,
+            Item::Workspace { tokens, .. } => tokens.len().max(1) as u16,
+            Item::Agent {
+                custom: Some(row), ..
+            } => row.rows.len().max(1) as u16,
+            Item::Agent { node, label, .. } => {
+                let available = width.saturating_sub(
+                    self.indent
+                        + 5
+                        + indent_depth(node, width.saturating_sub(self.indent)) as u16 * 2,
+                );
+                1 + u16::from(display_width(label) > available && available > 0)
+            }
+        }
+    }
+
+    pub(super) fn paint(
+        &self,
+        buffer: &mut Buffer,
+        rect: Rect,
+        config: &ClientShellConfig,
+        state: &ShellRenderState<'_>,
+        hits: &mut ShellHitMap,
+    ) {
+        let ep = self.endpoint;
+        let active = state.active_endpoint_id == &ep.endpoint_id;
+        let palette = &config.palette;
+        let muted = Style::default().fg(palette.overlay0);
+        let mut area = rect;
+        area.x += self.indent.min(area.width);
+        area.width = area.width.saturating_sub(self.indent);
+        if area.is_empty() {
+            return;
+        }
+        let y = area.y;
+        match &self.item {
+            Item::Machine => {
+                let closed = state.collapsed_endpoints.contains(&ep.endpoint_id);
+                let badge = endpoint_sidebar::render_endpoint_row(
+                    buffer,
+                    rect,
+                    if closed { "▸" } else { "▾" },
+                    ep,
+                    closed && active,
+                    state.machine_diagnostics,
+                    palette,
+                );
+                hits.machines.push(MachineHit {
+                    rect,
+                    status_badge: badge,
+                    collapse_toggle: Rect::new(rect.x + 1, y, u16::from(rect.width > 1), 1),
+                    endpoint_id: ep.endpoint_id.clone(),
+                });
+                return;
+            }
+            Item::Workspace {
+                entry,
+                status,
+                count,
+                folded,
+                tokens,
+            } => {
+                let (Some(ws), Some(snapshot)) = (self.workspace, ep.snapshot.as_deref()) else {
+                    return;
+                };
+                let selected = state
+                    .selected_workspace_id
+                    .is_some_and(|target| target.matches(&ep.endpoint_id, &ws.workspace_id));
+                let focused = active && ws.focused;
+                let dragged =
+                    active && state.dragged_workspace_id == Some(ws.workspace_id.as_str());
+                let bg = if selected {
+                    sidebar::workspace_selection_background(palette)
+                } else if dragged {
+                    palette.surface1
+                } else if focused {
+                    sidebar::workspace_active_background(
+                        palette,
+                        state.selected_workspace_id.is_some(),
+                    )
+                } else {
+                    palette.sidebar_bg
+                };
+                buffer.set_style(rect, Style::default().bg(bg));
+                let empty = HashSet::new();
+                let groups =
+                    endpoint_sidebar::collapsed_groups_for_endpoint(state, &ep.endpoint_id)
+                        .unwrap_or(&empty);
+                let group_toggle = sidebar::render_parent_group_toggle(
+                    buffer,
+                    rect,
+                    snapshot,
+                    entry.index,
+                    groups,
+                    palette,
+                );
+                let end = rect
+                    .right()
+                    .saturating_sub(u16::from(group_toggle.is_some()));
+                let color = status_color(*status, palette);
+                let mut x = area.x + 1;
+                if entry.indented {
+                    x = render::put_segment(
+                        buffer,
+                        x,
+                        y,
+                        end,
+                        if entry.last_child { "└─" } else { "├─" },
+                        muted,
+                    );
+                }
+                let mut right = end;
+                if *count > 0 && end.saturating_sub(x) >= 5 {
+                    let marker = if *folded { "▸" } else { "▾" };
+                    put_text(buffer, x, y, 1, marker, muted.fg(palette.accent));
+                    hits.agent_folds.push((
+                        Rect::new(x, y, 1, 1),
+                        ep.endpoint_id.clone(),
+                        ws.workspace_id.clone(),
+                    ));
+                    let total = if *status == AgentStatus::Blocked {
+                        format!("!{count}")
+                    } else {
+                        count.to_string()
+                    };
+                    let tail = Rect::new(x, y, end - x, 1);
+                    put_right_text(
+                        buffer,
+                        tail,
+                        y,
+                        &total,
+                        muted.fg(color).add_modifier(Modifier::BOLD),
+                    );
+                    right = right.saturating_sub(display_width(&total) + 1);
+                } else {
+                    put_text(
+                        buffer,
+                        x,
+                        y,
+                        end.saturating_sub(x).min(1),
+                        status_icon(*status, config.status_indicators),
+                        muted.fg(color),
+                    );
+                }
+                x = x.saturating_add(2);
+                let width = right.saturating_sub(x);
+                let name = Style::default()
+                    .fg(if focused {
+                        palette.accent
+                    } else {
+                        palette.text
+                    })
+                    .add_modifier(Modifier::BOLD);
+                if tokens.is_empty() {
+                    let label = if entry.indented && !ws.custom_label {
+                        ws.branch
+                            .as_deref()
+                            .map(|b| b.strip_prefix("worktree/").unwrap_or(b))
+                            .unwrap_or(&ws.label)
+                    } else {
+                        &ws.label
+                    };
+                    put_text(
+                        buffer,
+                        x,
+                        y,
+                        width,
+                        &crate::ui::truncate_end(label, width.into()),
+                        name,
+                    );
+                    if let Some(branch) = ws
+                        .branch
+                        .as_deref()
+                        .filter(|b| !entry.indented && *b != label)
+                    {
+                        let used = display_width(label);
+                        if width.saturating_sub(used) >= display_width(branch).saturating_add(3) {
+                            put_text(
+                                buffer,
+                                x + used,
+                                y,
+                                width - used,
+                                &format!(" · {branch}"),
+                                muted,
+                            );
+                        }
+                    }
+                } else {
+                    for (i, line) in tokens.iter().take(rect.height.into()).enumerate() {
+                        let spans = crate::ui::resolved_token_spans(
+                            line,
+                            (
+                                status_icon(*status, config.status_indicators),
+                                muted.fg(color),
+                            ),
+                            muted.fg(color),
+                            name,
+                            muted,
+                            muted,
+                            palette,
+                            width.into(),
+                        );
+                        if width > 0 {
+                            buffer.set_line(
+                                x,
+                                y + i as u16,
+                                &ratatui::text::Line::from(spans),
+                                width,
+                            );
+                        }
+                    }
+                }
+                hits.workspaces.push(WorkspaceHit {
+                    rect,
+                    endpoint_id: ep.endpoint_id.clone(),
+                    workspace_id: ws.workspace_id.clone(),
+                    indented: entry.indented,
+                    group_toggle,
+                });
+            }
+            Item::Agent {
+                node,
+                label,
+                custom,
+            } => {
+                let focused = active && node.pane.is_some_and(|agent| agent.focused);
+                if focused && state.selected_workspace_id.is_none() {
+                    buffer.set_style(rect, Style::default().bg(palette.active_row_bg));
+                }
+                let levels = indent_depth(node, area.width);
+                let skip = node.depth - levels;
+                let mut prefix = String::new();
+                for level in skip..node.depth {
+                    prefix.push_str(if level == skip && skip > 0 {
+                        "… "
+                    } else if node.rails & (1u64 << level) != 0 {
+                        "│ "
+                    } else {
+                        "  "
+                    });
+                }
+                let x = area.x + 1;
+                for i in 0..area.height {
+                    let edge = match (i == 0, node.last) {
+                        (true, false) => "├─",
+                        (true, true) => "└─",
+                        (false, false) => "│ ",
+                        (false, true) => "  ",
+                    };
+                    put_text(
+                        buffer,
+                        x,
+                        y + i,
+                        area.width.saturating_sub(1),
+                        &format!("{prefix}{edge}"),
+                        muted,
+                    );
+                }
+                let icon_x = x + levels as u16 * 2 + 2;
+                if let Some(custom) = custom {
+                    if icon_x < area.right() {
+                        agent_sidebar::render_agent_row(
+                            buffer,
+                            Rect::new(icon_x, y, area.right() - icon_x, area.height),
+                            custom,
+                            config,
+                        );
+                    }
+                } else {
+                    let status = node.status();
+                    let glyph = match status {
+                        AgentStatus::Blocked => "!",
+                        AgentStatus::Done => "✓",
+                        _ => status_icon(status, config.status_indicators),
+                    };
+                    put_text(
+                        buffer,
+                        icon_x,
+                        y,
+                        area.right().saturating_sub(icon_x).min(1),
+                        glyph,
+                        muted
+                            .fg(status_color(status, palette))
+                            .add_modifier(Modifier::BOLD),
+                    );
+                    let start = icon_x + 2;
+                    let width = area.right().saturating_sub(start);
+                    let (first, rest) = title_lines(label, width);
+                    let style = if focused {
+                        Style::default()
+                            .fg(palette.text)
+                            .add_modifier(Modifier::BOLD)
+                    } else if node.pane.is_none() {
+                        Style::default()
+                            .fg(palette.subtext0)
+                            .add_modifier(Modifier::ITALIC)
+                    } else {
+                        Style::default().fg(palette.subtext0)
+                    };
+                    if area.height == 1 && !rest.is_empty() {
+                        put_text(
+                            buffer,
+                            start,
+                            y,
+                            width,
+                            &crate::ui::truncate_end(label, width.into()),
+                            style,
+                        );
+                    } else {
+                        put_text(buffer, start, y, width, first, style);
+                        if !rest.is_empty() {
+                            put_text(
+                                buffer,
+                                start,
+                                y + 1,
+                                width,
+                                &crate::ui::truncate_end(rest, width.into()),
+                                style,
+                            );
+                        }
+                    }
+                }
+                if state.endpoints.len() == 1 {
+                    hits.agents.push((rect, node.target.into()));
+                } else {
+                    hits.endpoint_agents
+                        .push((rect, ep.endpoint_id.clone(), node.target.into()));
+                }
+            }
+        }
+        if ep.status != ClientEndpointStatus::Online {
+            buffer.set_style(rect, muted.add_modifier(Modifier::DIM));
+        }
+    }
+}

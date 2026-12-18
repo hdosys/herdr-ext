@@ -666,6 +666,12 @@ impl App {
             state_labels: pane.state_labels,
             tokens: pane.tokens,
             agent_session: pane.agent_session,
+            tasks: terminal
+                .agent_tasks
+                .as_ref()
+                .filter(|report| terminal.owns_agent_tasks(report))
+                .map(|report| report.tasks.clone())
+                .unwrap_or_default(),
             workspace_id: pane.workspace_id,
             tab_id: pane.tab_id,
             pane_id: pane.pane_id,

@@ -2,7 +2,7 @@
 // managed by herdr; reinstalling or updating the integration overwrites this file.
 // add custom hooks/plugins beside this file instead of editing it.
 // HERDR_INTEGRATION_ID=opencode
-// HERDR_INTEGRATION_VERSION=31
+// HERDR_INTEGRATION_VERSION=32
 
 import { createHash } from "node:crypto";
 import net from "node:net";
@@ -92,6 +92,8 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
   let paneRequestChain = Promise.resolve();
   let panePlacementChain = Promise.resolve();
   let currentRootSessionID;
+  let rootTerminalID;
+  let lastTasks;
   let rootIsIdle = false;
   let unscopedErrorBlocked = false;
   let disposing = false;
@@ -539,6 +541,8 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
       }
       if (!(await agentStartSucceeded(name, paneID, startResponse))) {
         await closeChildPane(sessionID, disposing);
+      } else if (child.paneID === paneID) {
+        child.attached = true;
       }
     } finally {
       child.spawning = false;
@@ -671,6 +675,53 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
     return sessionID;
   }
 
+  // Use only OpenCode's session edges, never the pane chosen for tiling.
+  // Report live work plus any idle ancestors needed to explain it. Descendants
+  // without terminals stay informational; no additional attach is requested.
+  async function publishTasks(clear = false) {
+    if (!currentRootSessionID || !rootTerminalID || disposed || (disposing && !clear)) return;
+    const tasks = [];
+    if (!clear) {
+      const prompts = new Set(activePrompts.values());
+      const known = new Set([currentRootSessionID]);
+      for (const [id, child] of children) {
+        if (tasks.length === 64) break;
+        if ((!child.working && !prompts.has(id)) || known.has(id)) continue;
+        const path = [];
+        let cursor = id;
+        while (!known.has(cursor) && children.has(cursor) && !deletedSessions.has(cursor) && path.length < 64) {
+          path.push(cursor);
+          cursor = children.get(cursor).info.parentID;
+        }
+        if (!known.has(cursor)) continue;
+        for (const sessionID of path.reverse()) {
+          if (tasks.length === 64) break;
+          const entry = children.get(sessionID);
+          known.add(sessionID);
+          const title = typeof entry.info.title === "string" ? entry.info.title.trim() : "";
+          tasks.push({
+            session_id: sessionID, parent_session_id: entry.info.parentID,
+            title: Array.from(title || "Subagent").slice(0, 80).join(""),
+            state: prompts.has(sessionID) ? "blocked" : entry.working ? "working" : "idle",
+            ...(entry.attached && entry.paneID ? { pane_id: entry.paneID } : {}),
+          });
+        }
+      }
+    }
+    if (!tasks.length && !lastTasks) return;
+    const report = { terminal_id: rootTerminalID, session_id: currentRootSessionID, tasks };
+    const signature = JSON.stringify(report);
+    if (signature === lastTasks) return;
+    lastTasks = signature;
+    const response = await request("pane.report_metadata", {
+      pane_id: process.env.HERDR_PANE_ID, source: "herdr:opencode:tasks",
+      agent: AGENT, applies_to_source: SOURCE, seq: nextReportSeq(), agent_tasks: report,
+    }, clear);
+    if (lastTasks === signature && (!responseResult(response, "ok") || !tasks.length)) {
+      lastTasks = undefined;
+    }
+  }
+
   function establishRootSession(sessionID) {
     if (!sessionID || sessionID === currentRootSessionID) {
       return;
@@ -679,6 +730,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
       clearSessionLifecycle(currentRootSessionID);
     }
     currentRootSessionID = sessionID;
+    lastTasks = undefined;
     rootIsIdle = false;
     unscopedErrorBlocked = false;
     if (hasActivePrompts()) void reportState("blocked", sessionID);
@@ -699,7 +751,11 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
       return false;
     }
     // The TUI reports selection to Herdr. Server-global events only consume it.
+    if (rootTerminalID && rootTerminalID !== pane.terminal_id) return false;
+    rootTerminalID = pane.terminal_id;
+    const changed = currentRootSessionID !== session.value;
     establishRootSession(session.value);
+    if (changed) await publishTasks();
     return true;
   }
 
@@ -810,6 +866,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
       return;
     }
     disposing = true;
+    const cleared = publishTasks(true);
     for (const controller of activeStatusRequests) {
       controller.abort();
     }
@@ -819,6 +876,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
     await Promise.all(
       [...children.keys()].map((sessionID) => reconcileChildPane(sessionID, true)),
     );
+    await cleared;
     for (const finish of [...activeClients.values()]) {
       finish();
     }
@@ -861,12 +919,15 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
       const info = properties.info;
 
       if (type === "session.deleted" && sessionID) {
+        const rootDeleted = sessionID === currentRootSessionID;
+        if (rootDeleted) await publishTasks(true);
         const descendants = [...children.keys()].filter((id) =>
           rootSessionFor(id) === sessionID);
         await Promise.all([sessionID, ...descendants].map(retireChild));
         clearSessionLifecycle(sessionID);
         clearPromptsForSession(sessionID);
         if (sessionID === currentRootSessionID) currentRootSessionID = undefined;
+        if (!rootDeleted) await publishTasks();
         return;
       }
 
@@ -893,6 +954,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
             await reportIdleOrConfirmError(currentRootSessionID);
           }
           await reconcileChildPane(info.id);
+          await publishTasks();
         }
         return;
       }
@@ -924,6 +986,7 @@ export const HerdrAgentStatePlugin = async ({ client, directory, serverUrl } = {
           await reportIdleOrConfirmError(currentRootSessionID);
         }
         if (childStatus === "working" && selectionKnown) await reconcileChildPane(sessionID);
+        if (selectionKnown && (childStatus || state)) await publishTasks();
         return;
       }
 

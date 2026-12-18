@@ -106,7 +106,14 @@ impl ClientShellState {
         outcome: &mut ClientShellInput,
     ) -> bool {
         use crate::input::KeybindAction;
-        if !self.multi_endpoint_active() {
+        let tree_agents = self.tree_active()
+            && matches!(
+                action,
+                KeybindAction::PreviousAgent
+                    | KeybindAction::NextAgent
+                    | KeybindAction::FocusAgent(_)
+            );
+        if !self.multi_endpoint_active() && !tree_agents {
             return false;
         }
         if matches!(
@@ -167,11 +174,7 @@ impl ClientShellState {
             action,
             KeybindAction::PreviousAgent | KeybindAction::NextAgent | KeybindAction::FocusAgent(_)
         ) {
-            let agents = super::aggregate_navigation::online_agent_targets(
-                &self.endpoints,
-                &self.active_endpoint_id,
-                self.config.agent_panel_sort,
-            );
+            let agents = self.sidebar_agent_targets();
             if agents.is_empty() {
                 return true;
             }
@@ -203,12 +206,17 @@ impl ClientShellState {
                 _ => unreachable!("endpoint agent navigation"),
             };
             let target = &agents[next];
+            let clearing_highlight = self.pending_workspace_highlight.is_some();
             if self.focus_or_activate(
                 target.endpoint_id.clone(),
                 ClientEndpointFocusTarget::Pane(target.pane_id.clone()),
                 outcome,
             ) {
-                if target.endpoint_id == self.active_endpoint_id {
+                if tree_agents {
+                    outcome.repaint |= clearing_highlight;
+                    // Reveal on confirmed focus, not on speculatively queued requests.
+                    return true;
+                } else if target.endpoint_id == self.active_endpoint_id {
                     self.reveal_endpoint_agent(
                         &target.endpoint_id,
                         &target.pane_id,

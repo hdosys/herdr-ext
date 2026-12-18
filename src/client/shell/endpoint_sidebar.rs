@@ -1,7 +1,7 @@
 use super::render::{display_width, put_right_text, put_text, ShellRenderState};
 use super::*;
 
-fn collapsed_groups_for_endpoint<'a>(
+pub(super) fn collapsed_groups_for_endpoint<'a>(
     state: &'a ShellRenderState<'_>,
     endpoint_id: &ClientEndpointId,
 ) -> Option<&'a HashSet<String>> {
@@ -242,6 +242,9 @@ pub(super) fn render_expanded(
     state: &mut ShellRenderState<'_>,
     hits: &mut ShellHitMap,
 ) {
+    if config.sidebar_layout == SidebarLayout::Tree && area.width > 4 {
+        return tree::render(buffer, area, active_snapshot, config, state, hits);
+    }
     let palette = &config.palette;
     super::render::render_sidebar_background(buffer, area, palette);
     hits.sidebar_divider = if area.is_empty() {
@@ -579,7 +582,7 @@ pub(super) fn render_expanded(
     );
 }
 
-fn active_endpoint_label<'a>(state: &'a ShellRenderState<'_>) -> &'a str {
+pub(super) fn active_endpoint_label<'a>(state: &'a ShellRenderState<'_>) -> &'a str {
     state
         .endpoints
         .iter()
@@ -587,7 +590,7 @@ fn active_endpoint_label<'a>(state: &'a ShellRenderState<'_>) -> &'a str {
         .map_or("Local", |endpoint| endpoint.label.as_str())
 }
 
-fn render_endpoint_row(
+pub(super) fn render_endpoint_row(
     buffer: &mut Buffer,
     rect: Rect,
     marker: &str,

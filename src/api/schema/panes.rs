@@ -405,6 +405,8 @@ pub struct PaneReportMetadataParams {
     pub pane_id: String,
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_tasks: Option<super::agents::AgentTaskReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub applies_to_source: Option<String>,

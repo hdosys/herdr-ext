@@ -475,9 +475,18 @@ impl Default for SpacesSidebarConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarLayout {
+    #[default]
+    Tree,
+    Classic,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct SidebarConfig {
+    pub layout: SidebarLayout,
     pub agents: AgentsSidebarConfig,
     pub spaces: SpacesSidebarConfig,
 }

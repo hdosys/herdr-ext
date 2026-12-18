@@ -512,6 +512,9 @@ impl ClientShellState {
         if self.hits.workspace_body.height == 0
             || point.1 < self.hits.workspace_body.y.saturating_sub(1)
             || point.1 >= self.hits.new_workspace.y
+            || self.hits.endpoint_agents.iter().any(|(rect, id, _)| {
+                id != &self.active_endpoint_id && super::contains(*rect, point)
+            })
             || self.hits.workspaces.iter().any(|hit| {
                 hit.endpoint_id != self.active_endpoint_id && super::contains(hit.rect, point)
             })
@@ -572,7 +575,20 @@ impl ClientShellState {
                     .get(entry.index)
                     .map(|workspace| workspace.workspace_id.clone())
             });
-            let row = last_hit.rect.bottom();
+            let row = self
+                .hits
+                .agents
+                .iter()
+                .map(|(rect, _)| rect.bottom())
+                .chain(
+                    self.hits
+                        .endpoint_agents
+                        .iter()
+                        .filter(|(_, ep, _)| ep == &self.active_endpoint_id)
+                        .map(|(rect, _, _)| rect.bottom()),
+                )
+                .filter(|_| self.tree_active())
+                .fold(last_hit.rect.bottom(), u16::max);
             if row < self.hits.new_workspace.y {
                 slots.push((before, row));
             }
@@ -2098,6 +2114,16 @@ impl ClientShellState {
                         .tab_scroll
                         .saturating_add(1)
                         .min(tab_count.saturating_sub(1));
+                    outcome.repaint = true;
+                    return;
+                }
+                if let Some((_, endpoint, workspace)) = self
+                    .hits
+                    .agent_folds
+                    .iter()
+                    .find(|(rect, _, _)| super::contains(*rect, point))
+                {
+                    self.toggle_agent_fold(endpoint.clone(), workspace.clone());
                     outcome.repaint = true;
                     return;
                 }

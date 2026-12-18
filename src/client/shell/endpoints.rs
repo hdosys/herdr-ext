@@ -101,6 +101,10 @@ impl ClientShellState {
             next.iter()
                 .any(|endpoint| &endpoint.endpoint_id == endpoint_id)
         });
+        self.folded_agents.retain(|id, _| {
+            next.iter()
+                .any(|ep| &ep.endpoint_id == id && ep.snapshot.is_some())
+        });
         self.endpoints = next;
     }
 
@@ -114,6 +118,7 @@ impl ClientShellState {
     }
 
     pub(crate) fn retire_endpoint(&mut self, endpoint_id: &ClientEndpointId) {
+        self.folded_agents.remove(endpoint_id);
         self.clear_machine_diagnostic(endpoint_id);
         if endpoint_id == &self.active_endpoint_id {
             self.pending_workspace_highlight = None;
@@ -573,6 +578,14 @@ impl ClientShellState {
             .is_some_and(|previous| previous.boot_id != snapshot.boot_id);
         if boot_changed {
             self.retire_endpoint_notifications(endpoint_id);
+            self.folded_agents.remove(endpoint_id);
+        } else if let Some(folds) = self.folded_agents.get_mut(endpoint_id) {
+            let ids: HashSet<_> = snapshot
+                .workspaces
+                .iter()
+                .map(|ws| ws.workspace_id.as_str())
+                .collect();
+            folds.retain(|id| ids.contains(id.as_str()));
         }
         self.endpoints[index]
             .agent_presentation

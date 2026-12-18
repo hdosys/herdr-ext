@@ -129,6 +129,26 @@ pub struct ShellSnapshot {
     pub core: ClientShellSnapshot,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tab_bar_right_spans: Vec<Vec<StatusSpan>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_branches: Vec<AgentBranch>,
+}
+
+/// Local to one snapshot. Session identifiers are not sent to attached clients.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentBranch {
+    pub root_pane_id: String,
+    pub tasks: Vec<BranchTask>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchTask {
+    /// Zero is the root, otherwise a one-based index of an earlier task.
+    pub parent: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
+    pub title: String,
+    #[serde(deserialize_with = "super::wire::deserialize_client_shell_agent_status")]
+    pub status: crate::api::schema::AgentStatus,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +171,7 @@ impl From<ClientShellSnapshot> for ShellSnapshot {
         Self {
             core,
             tab_bar_right_spans: Vec::new(),
+            agent_branches: Vec::new(),
         }
     }
 }
