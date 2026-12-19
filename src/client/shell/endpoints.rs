@@ -635,16 +635,42 @@ impl ClientShellState {
         // A newly occupied or vacated project may move past the viewport.
         // Follow a visible selection, but never undo manual scrolling for a
         // status, title or other presentation-only update.
-        if self.tree_active()
-            && previous.is_some_and(|old| {
+        if self.tree_active() {
+            let membership_changed = previous.is_some_and(|old| {
                 old.agents
                     .iter()
                     .map(|a| &a.workspace_id)
                     .ne(snapshot.agents.iter().map(|a| &a.workspace_id))
-            })
-            && self.tree_focus_visible()
-        {
-            self.reveal_navigation_workspace = true;
+            });
+            if membership_changed && self.tree_focus_visible() {
+                self.reveal_navigation_workspace = true;
+            }
+            // Both section ends use the same end-of-catalog sentinel. A
+            // regroup can put a different end at the very same screen row.
+            let dragging = matches!(self.chrome_drag, Some(ClientChromeDrag::Workspace { .. }));
+            let pressed = self
+                .workspace_press
+                .as_ref()
+                .is_some_and(|p| &p.endpoint_id == endpoint_id);
+            if (pressed || (dragging && endpoint_id == &self.active_endpoint_id))
+                && (membership_changed
+                    || boot_changed
+                    || self.endpoints[index].snapshot_generation != generation
+                    || previous.is_some_and(|old| {
+                        old.workspaces
+                            .iter()
+                            .map(|w| (&w.workspace_id, &w.worktree))
+                            .ne(snapshot
+                                .workspaces
+                                .iter()
+                                .map(|w| (&w.workspace_id, &w.worktree)))
+                    }))
+            {
+                self.workspace_press = None;
+                if dragging {
+                    self.chrome_drag = None;
+                }
+            }
         }
         let mut next_recency = self
             .endpoints

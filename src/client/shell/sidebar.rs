@@ -556,6 +556,7 @@ pub(in crate::client::shell) fn grouped_entries(
             || expanded
                 .is_some_and(|open| single_parent && count > 1 && !open.contains(&worktree.key));
         let group = expanded.map(|_| WorktreeGroup {
+            first_index: index,
             count,
             folded,
             status: children

@@ -557,6 +557,21 @@ impl ClientShellState {
             .iter()
             .rev()
             .find(|hit| hit.endpoint_id == self.active_endpoint_id)?;
+        // Headers delimit the full machine, including gaps and No agents.
+        // A clipped first machine has no visible header on either side of
+        // this comparison.
+        let machine_at = |row| {
+            self.hits
+                .machines
+                .iter()
+                .rfind(|m| m.rect.y <= row)
+                .map(|m| &m.endpoint_id)
+        };
+        let within_machine =
+            |row| !self.tree_active() || machine_at(row) == machine_at(last_hit.rect.y);
+        if !within_machine(point.1) {
+            return None;
+        }
         let last_position = entries.iter().position(|entry| {
             snapshot
                 .workspaces
@@ -605,7 +620,7 @@ impl ClientShellState {
                 .filter(|_| self.tree_active())
                 .fold(last_hit.rect.bottom(), u16::max);
             if row < self.hits.new_workspace.y {
-                slots.push((before, row));
+                slots.push((before, row.saturating_sub(u16::from(!within_machine(row)))));
             }
         }
         // A drop reorders peers, never changes whether the project has an
@@ -675,24 +690,42 @@ impl ClientShellState {
                 .as_ref()
                 .is_some_and(|worktree| worktree.is_linked_worktree)
         });
-        let section = roots
+        let source_entry = roots
             .clone()
-            .find(|e| snapshot.workspaces[e.index].workspace_id == source_workspace_id)?
-            .project_has_agents;
-        let mut peers = roots
-            .filter(|e| e.project_has_agents == section)
-            .map(|e| snapshot.workspaces[e.index].workspace_id.as_str());
-        if before_workspace_id.is_some_and(|target| !peers.clone().any(|id| id == target)) {
-            return None;
+            .find(|e| snapshot.workspaces[e.index].workspace_id == source_workspace_id)?;
+        let mut peers = roots.filter(|e| e.project_has_agents == source_entry.project_has_agents);
+        let before = match before_workspace_id {
+            Some(id) => Some(
+                peers
+                    .clone()
+                    .find(|e| snapshot.workspaces[e.index].workspace_id == id)?,
+            ),
+            None => None,
+        };
+        // Preserve the same-repository drop guard even for duplicate parents
+        // displayed independently because there are no linked checkouts.
+        if let Some(repo) = &source.worktree {
+            if before.is_some_and(|entry| {
+                snapshot.workspaces[entry.index]
+                    .worktree
+                    .as_ref()
+                    .is_some_and(|w| w.key == repo.key)
+            }) {
+                return None;
+            }
         }
-        peers.find(|id| *id == source_workspace_id)?;
+        let block = source
+            .worktree
+            .as_ref()
+            .filter(|_| !self.tree_active() || source_entry.group.is_some());
         // A repository move can also bring a duplicate parent to the front
         // of its block. Only plain workspaces can be ruled out by adjacency.
-        if source.worktree.is_none() && peers.next() == before_workspace_id {
+        peers.find(|e| e.index == source_entry.index)?;
+        if block.is_none() && peers.next().map(|e| e.index) == before.map(|e| e.index) {
             return None;
         }
-
-        if let Some(worktree) = source.worktree.as_ref() {
+        let anchor = before.map(|entry| entry.group.map_or(entry.index, |group| group.first_index));
+        if let Some(worktree) = block {
             let workspace_ids = std::iter::once(source.workspace_id.clone())
                 .chain(
                     snapshot
@@ -708,25 +741,15 @@ impl ClientShellState {
                         .map(|workspace| workspace.workspace_id.clone()),
                 )
                 .collect::<Vec<_>>();
-            if before_workspace_id.is_some_and(|target| workspace_ids.iter().any(|id| id == target))
-            {
-                return None;
-            }
             Some(crate::api::schema::Method::WorkspaceMoveBlock(
                 crate::api::schema::WorkspaceMoveBlockParams {
                     workspace_ids,
-                    before_workspace_id: before_workspace_id.map(str::to_owned),
+                    before_workspace_id: anchor
+                        .map(|i| snapshot.workspaces[i].workspace_id.clone()),
                 },
             ))
         } else {
-            let insert_index = before_workspace_id
-                .and_then(|target| {
-                    snapshot
-                        .workspaces
-                        .iter()
-                        .position(|workspace| workspace.workspace_id == target)
-                })
-                .unwrap_or(snapshot.workspaces.len());
+            let insert_index = anchor.unwrap_or(snapshot.workspaces.len());
             Some(crate::api::schema::Method::WorkspaceMove(
                 crate::api::schema::WorkspaceMoveParams {
                     workspace_id: source.workspace_id.clone(),

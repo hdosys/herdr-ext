@@ -207,8 +207,7 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     assert!(rows[4].starts_with("   ◐ 2 · Performance"));
 }
 
-#[test]
-fn mixed_projects_keep_stable_sections_and_skip_the_heading_during_navigation() {
+fn mixed_projects() -> ClientShellSnapshot {
     let mut snap = project();
     snap.agent_branches.clear();
     snap.agents.retain(|a| a.pane_id != "pane_3");
@@ -253,6 +252,30 @@ fn mixed_projects_keep_stable_sections_and_skip_the_heading_during_navigation() 
     snap.agents[0].tab_id = "tab_tests".into();
     snap.agents[0].pane_id = "pane_tests".into();
     snap.agents[0].agent_status = AgentStatus::Idle;
+    snap
+}
+
+fn drag(from: u16, to: u16) -> Vec<RawInputEvent> {
+    [
+        (MouseEventKind::Down(MouseButton::Left), from),
+        (MouseEventKind::Drag(MouseButton::Left), to),
+        (MouseEventKind::Up(MouseButton::Left), to),
+    ]
+    .into_iter()
+    .map(|(kind, row)| {
+        RawInputEvent::Mouse(MouseEvent {
+            kind,
+            column: 3,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    })
+    .collect()
+}
+
+#[test]
+fn mixed_projects_keep_stable_sections_and_skip_the_heading_during_navigation() {
+    let mut snap = mixed_projects();
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snap.clone()));
     state.set_pane_surface(surface());
@@ -269,23 +292,6 @@ fn mixed_projects_keep_stable_sections_and_skip_the_heading_during_navigation() 
     assert!(rows[7].starts_with(&" ".repeat(25)) && rows[8].starts_with(" No agents"));
     assert!(rows[9].starts_with(" docs") && rows[10].starts_with(" jobs"));
     assert!(state.active_endpoint_workspace_at((3, 8)).is_none());
-    let drag = |from, to| {
-        vec![
-            (MouseEventKind::Down(MouseButton::Left), from),
-            (MouseEventKind::Drag(MouseButton::Left), to),
-            (MouseEventKind::Up(MouseButton::Left), to),
-        ]
-        .into_iter()
-        .map(|(kind, row)| {
-            RawInputEvent::Mouse(MouseEvent {
-                kind,
-                column: 3,
-                row,
-                modifiers: KeyModifiers::NONE,
-            })
-        })
-        .collect()
-    };
     let rejected = state.handle_raw_events(drag(2, 10));
     assert!(rejected.actions.is_empty() && rejected.requests.is_empty());
     let rejected = state.handle_raw_events(drag(9, 3));
@@ -352,6 +358,98 @@ fn mixed_projects_keep_stable_sections_and_skip_the_heading_during_navigation() 
     let empty = frame_rows(&state.compose(110, 30).unwrap());
     assert_eq!(ids(&state), ["docs", "ws_1", "jobs"]);
     assert!(!empty.iter().any(|r| r.starts_with(" No agents")));
+}
+
+#[test]
+fn tree_drag_rejects_reused_section_ends_and_foreign_dividers() {
+    let mut snap = mixed_projects();
+    snap.workspaces.remove(0);
+    snap.tabs[0].label = "Router".into();
+    snap.tabs[0].custom_label = true;
+    let mut state = shell(&Config::default());
+    state.set_snapshot(Box::new(snap.clone()));
+    state.compose(110, 30).unwrap();
+    let end = state.hits.agents.last().unwrap().0.bottom();
+    let mut events = drag(2, end);
+    let release = events.pop().unwrap();
+    state.handle_raw_events(events);
+    assert!(matches!(
+        state.chrome_drag,
+        Some(ClientChromeDrag::Workspace {
+            target: Some((None, _)),
+            ..
+        })
+    ));
+    snap.agents.retain(|a| !a.focused);
+    state.set_snapshot(Box::new(snap));
+    state.compose(110, 30).unwrap();
+    assert_eq!(state.hits.workspaces.last().unwrap().rect.bottom(), end);
+    let rejected = state.handle_raw_events(vec![release]);
+    assert!(rejected.actions.is_empty() && rejected.requests.is_empty());
+
+    let mut remote = local_endpoint();
+    remote.endpoint_id = ClientEndpointId::Ssh(
+        crate::client::endpoint::ProfileId::parse("0123456789abcdef0123456789abcdef").unwrap(),
+    );
+    let id = remote.endpoint_id.clone();
+    state.endpoints.push(remote);
+    state.set_endpoint_snapshot(&id, Box::new(mixed_projects()));
+    let frame = state.compose(110, 30).unwrap();
+    let from = state.hits.workspaces[1].rect.y;
+    let divider = frame_rows(&frame)
+        .iter()
+        .rposition(|r| r.contains("No agents"))
+        .unwrap() as u16;
+    let header = state.hits.machines[1].rect.y;
+    assert!(divider > header);
+    for row in [header, divider - 1, divider] {
+        let rejected = state.handle_raw_events(drag(from, row));
+        assert!(rejected.actions.is_empty() && rejected.requests.is_empty());
+    }
+}
+
+#[test]
+fn tree_drag_moves_only_displayed_blocks_and_targets_the_earliest_member() {
+    use crate::api::schema::Method;
+    let mut snap = mixed_projects();
+    let repo = ClientShellWorktree {
+        key: "repo".into(),
+        label: "repo".into(),
+        is_linked_worktree: false,
+    };
+    snap.workspaces[0].worktree = Some(repo.clone());
+    snap.workspaces[1].worktree = Some(repo);
+    let mut state = shell(&Config::default());
+    state.set_snapshot(Box::new(snap.clone()));
+    state.compose(110, 30).unwrap();
+    // Same repo, but no linked checkout: moving tools must not take docs too.
+    let moved = state.handle_raw_events(drag(2, 7));
+    assert!(
+        matches!(moved.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, Method::WorkspaceMove(p) if p.workspace_id == "ws_1" && p.insert_index == 4))
+    );
+    // Now docs is a folded checkout preceding its parent in the server catalog.
+    snap.workspaces[0]
+        .worktree
+        .as_mut()
+        .unwrap()
+        .is_linked_worktree = true;
+    state.collapsed_groups.insert("repo".into());
+    state.set_snapshot(Box::new(snap));
+    state.compose(110, 30).unwrap();
+    let tools = state.hits.workspaces[0].rect.y;
+    let tests = state.hits.workspaces[1].rect.y;
+    let end = state.hits.agents.last().unwrap().0.bottom();
+    let moved = state.handle_raw_events(drag(tests, tools - 1));
+    assert!(
+        matches!(moved.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, Method::WorkspaceMove(p) if p.workspace_id == "tests" && p.insert_index == 0))
+    );
+    let moved = state.handle_raw_events(drag(tools, end));
+    assert!(
+        matches!(moved.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, Method::WorkspaceMoveBlock(p) if p.workspace_ids == ["ws_1", "docs"] && p.before_workspace_id.is_none()))
+    );
 }
 
 #[test]

@@ -1009,6 +1009,8 @@ pub(super) struct WorkspaceEntry {
 
 #[derive(Clone, Copy)]
 pub(super) struct WorktreeGroup {
+    /// The catalog position of the block, which may be a hidden linked checkout.
+    pub(super) first_index: usize,
     pub(super) count: usize,
     pub(super) folded: bool,
     pub(super) status: crate::api::schema::AgentStatus,
