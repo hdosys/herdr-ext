@@ -1021,13 +1021,16 @@ pub(super) fn render(
             })
             .or(workspace);
         if let Some(target) = target {
-            *state.workspace_scroll = scroll::list_scroll_start_to_reveal(
-                &heights,
-                &gaps,
-                body.height,
-                *state.workspace_scroll,
-                target,
-            );
+            // When a project moves up, reveal its heading along with the
+            // focused task if both fit. A long block still prioritizes the task.
+            let mut start = *state.workspace_scroll;
+            if target < start {
+                start = workspace
+                    .unwrap_or(target)
+                    .max((target + 1).saturating_sub(usize::from(body.height)));
+            }
+            *state.workspace_scroll =
+                scroll::list_scroll_start_to_reveal(&heights, &gaps, body.height, start, target);
         }
     }
     let metrics =
