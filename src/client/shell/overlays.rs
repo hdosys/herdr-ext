@@ -819,6 +819,7 @@ fn render_navigator_overlay(
     let scrollbar =
         (max > 0 && body.width > 1).then_some(Rect::new(body.right() - 1, body.y, 1, body.height));
     let row_width = body.width.saturating_sub(u16::from(scrollbar.is_some()));
+    let secondary = readable_color(p.subtext0, p, p.panel_bg);
     let mut row_hits = Vec::new();
     if rows.is_empty() {
         put_text(
@@ -847,21 +848,18 @@ fn render_navigator_overlay(
                     p.panel_bg
                 })
                 .add_modifier(Modifier::DIM)
-        } else if ix == selected {
-            Style::default()
-                .fg(contrast(p))
-                .bg(p.accent)
-                .add_modifier(Modifier::BOLD)
         } else {
-            Style::default()
-                .fg(
-                    if matches!(r.target, ClientNavigatorTarget::Machine { .. }) {
-                        p.subtext0
-                    } else {
-                        p.text
-                    },
-                )
-                .bg(p.panel_bg)
+            let bg = if ix == selected {
+                sidebar::workspace_selection_background(p)
+            } else {
+                p.panel_bg
+            };
+            let fg = match r.status {
+                Some(status) => task_color(status, p, bg),
+                None if matches!(r.target, ClientNavigatorTarget::Machine { .. }) => secondary,
+                None => p.text,
+            };
+            Style::default().fg(fg).bg(bg)
         };
         let is_pane = matches!(r.target, ClientNavigatorTarget::Pane { .. });
         let connector = if !is_pane {
@@ -884,7 +882,8 @@ fn render_navigator_overlay(
         let st = if r.status.is_none() {
             st.add_modifier(Modifier::BOLD)
         } else {
-            st
+            // The popup overlays styled terminal cells. Do not inherit their emphasis.
+            st.remove_modifier(Modifier::BOLD | Modifier::ITALIC)
         };
         b.set_style(rect, st);
         let columns = if r.status.is_some() {
@@ -921,24 +920,10 @@ fn render_navigator_overlay(
             );
         }
         if let Some(status) = r.status {
-            let prefix = format!("{indent}{current}");
-            let status_style = if r.stale || ix == selected {
-                st
-            } else {
-                Style::default().fg(status_color(status, p)).bg(p.panel_bg)
-            };
-            put_text(
-                b,
-                rect.x.saturating_add(display_width(&prefix)),
-                rect.y,
-                display_width(status_dot(status)),
-                status_dot(status),
-                status_style,
-            );
             let meta_style = if r.stale || ix == selected {
                 st
             } else {
-                st.fg(p.overlay0)
+                st.fg(secondary)
             };
             if columns > 0 {
                 put_text(
@@ -961,7 +946,7 @@ fn render_navigator_overlay(
                     } else {
                         "shell"
                     },
-                    meta_style,
+                    st,
                 );
             }
         }

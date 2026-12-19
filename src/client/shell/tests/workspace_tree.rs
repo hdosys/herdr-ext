@@ -70,7 +70,7 @@ fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
     let mut state = shell(&Config::default());
     let frame = state.compose(106, 20).unwrap();
     let rows = frame_rows(&frame);
-    assert!(rows[2].starts_with(" client-shell") && rows[2].contains("? 4 ▾"));
+    assert!(rows[2].starts_with(" client-shell") && rows[2].contains("? [4 -]"));
     assert!(rows[3].starts_with("   ● Ship release"));
     assert!(rows[4].starts_with("   └─● Check input"));
     assert!(rows[5].starts_with("     └─? Check keyboard"));
@@ -99,7 +99,7 @@ fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
     state.handle_input_bytes(b"w");
     state.handle_input_bytes(b" ");
     let folded = frame_rows(&state.compose(106, 20).unwrap());
-    assert!(folded[2].starts_with(" client-shell") && folded[2].contains("? 4 ▸"));
+    assert!(folded[2].starts_with(" client-shell") && folded[2].contains("? [4 +]"));
     assert!(state.hits.agents.is_empty() && state.sidebar_agent_targets().is_empty());
     state.handle_input_bytes(b" ");
     state.compose(106, 20).unwrap();
@@ -140,10 +140,20 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     state.set_snapshot(Box::new(snap.clone()));
     let frame = state.compose(120, 25).unwrap();
     let rows = frame_rows(&frame);
-    assert!(rows[2].starts_with(" tools ↑2") && rows[2].contains("◐ 1 ▾"));
+    assert!(rows[2].starts_with(" tools ↑2") && rows[2].contains("◐ [1 -]"));
     assert!(rows[3].starts_with("   ◐ Performance"));
     assert!(rows[4].starts_with("     Measure cold loads"));
     assert!(rows[5].starts_with(&" ".repeat(41)) && rows[6].starts_with(" archive"));
+    let buffer = frame.to_ratatui_buffer().unwrap();
+    let cell = |text| &buffer[cell_symbol_position(&frame, state.hits.workspace_body, text)];
+    for heading in ["tools", "archive"] {
+        assert!(cell(heading).modifier.contains(Modifier::BOLD));
+    }
+    for text in ["Performance", "Measure cold loads", "[1 -]"] {
+        assert!(!cell(text).modifier.contains(Modifier::BOLD));
+    }
+    assert_ne!(cell("Performance").fg, cell("Measure cold loads").fg);
+    assert_eq!(state.hits.agent_folds.len(), 1);
     let pane = state.hits.agents[0].0;
     assert_eq!(pane.height, 2);
     let click = |x, y| {
@@ -171,6 +181,10 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     let frame = state.compose(120, 25).unwrap();
     assert_eq!(state.hits.agents[0].0.height, 1);
     assert!(frame_rows(&frame)[3].starts_with("   ◐ Performance"));
+    let pos = cell_symbol_position(&frame, state.hits.workspace_body, "Performance");
+    assert!(!frame.to_ratatui_buffer().unwrap()[pos]
+        .modifier
+        .contains(Modifier::BOLD));
 
     snap.tabs[0].custom_label = false;
     snap.tabs[0].label = "1".into();
@@ -241,7 +255,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     state.set_snapshot(Box::new(hidden_task.clone()));
     state.set_pane_surface(surface());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
-    assert!(rows[4].starts_with("   Worktrees") && rows[4].contains("? 2 ▸"));
+    assert!(rows[4].starts_with("   Worktrees") && rows[4].contains("? [2 +]"));
     assert!(rows[5].contains("waiting") && !rows.iter().any(|r| r.contains("quiet")));
     assert!(rows.iter().any(|r| r.contains("? Need input")));
     assert_eq!(state.hits.workspaces.len(), 2);
@@ -293,7 +307,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     })]);
     assert!(expand.repaint && expand.actions.is_empty() && expand.requests.is_empty());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
-    assert!(rows[4].contains("? 2 ▾") && rows.iter().any(|r| r.contains("quiet")));
+    assert!(rows[4].contains("? [2 -]") && rows.iter().any(|r| r.contains("quiet")));
     assert_eq!(state.hits.workspaces.len(), 3);
     assert_eq!(state.sidebar_agent_targets().len(), 3);
     assert!(rows[5].starts_with("   ├─? Check input") && rows[6].starts_with("       waiting"));
@@ -343,7 +357,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     let rows = frame_rows(&state.compose(110, 30).unwrap());
     assert!(rows
         .iter()
-        .any(|r| r.starts_with("   Worktrees") && r.contains("? 2 ▸")));
+        .any(|r| r.starts_with("   Worktrees") && r.contains("? [2 +]")));
     assert_eq!(state.hits.workspaces.len(), 1);
     assert_eq!(state.sidebar_agent_targets().len(), 1);
     state.handle_input_bytes(b"t");
@@ -368,19 +382,53 @@ fn task_titles_follow_status_and_keep_focus_and_wrapped_attention_visible() {
     state.config.palette = Palette::catppuccin();
     let frame = state.compose(106, 20).unwrap();
     let buffer = frame.to_ratatui_buffer().unwrap();
-    let cell = |text| &buffer[cell_symbol_position(&frame, state.hits.workspace_body, text)];
+    let body = state.hits.workspace_body;
+    let cell = |text| &buffer[cell_symbol_position(&frame, body, text)];
     let palette = &state.config.palette;
     assert_eq!(cell("Ship").bg, palette.active_row_bg);
-    assert_eq!(cell("Ship").fg, palette.yellow);
-    assert_eq!(cell("✓").fg, palette.teal);
-    assert_eq!(cell("Check input").fg, palette.teal);
-    assert_eq!(cell("Read logs").fg, palette.subtext0);
+    assert_eq!(cell("Ship").fg, palette.blue);
+    assert_eq!(cell("✓").fg, palette.green);
+    assert_eq!(cell("Check input").fg, palette.green);
+    assert_eq!(cell("Read logs").fg, palette.text);
+    assert_eq!(cell("[4 -]").fg, palette.mauve);
+    assert_eq!(cell("[4 -]").bg, palette.surface0);
+    for text in [
+        "Ship",
+        "Check input",
+        "Check keyboard",
+        "bindings",
+        "Read logs",
+    ] {
+        assert!(!cell(text).modifier.contains(Modifier::BOLD));
+    }
     for text in ["Check keyboard", "bindings"] {
         assert_eq!(cell(text).fg, palette.red);
-        assert!(cell(text)
-            .modifier
-            .contains(Modifier::BOLD | Modifier::ITALIC));
+        assert!(cell(text).modifier.contains(Modifier::ITALIC));
     }
+
+    // Go to keeps its pane labels and selected row, but uses the same colors.
+    state.open_navigator_overlay();
+    let navigator = state.compose(106, 20).unwrap();
+    let popup = navigator.to_ratatui_buffer().unwrap();
+    let nav = |text| &popup[cell_symbol_position(&navigator, state.hits.navigator_popup, text)];
+    for (name, task) in [
+        ("opencode-p1", "Ship"),
+        ("Check input", "Check input"),
+        ("Read logs", "Read logs"),
+    ] {
+        assert_eq!(nav(name).fg, cell(task).fg);
+        assert!(!nav(name).modifier.contains(Modifier::BOLD));
+    }
+    assert_eq!(nav("opencode-p1").bg, state.config.palette.selection_bg);
+    assert_eq!(nav("Read logs").bg, state.config.palette.panel_bg);
+    assert!(nav("client-shell").modifier.contains(Modifier::BOLD));
+    state.overlay = None;
+
+    state.config.palette = Palette::terminal();
+    let frame = state.compose(106, 20).unwrap();
+    let buffer = frame.to_ratatui_buffer().unwrap();
+    let pos = cell_symbol_position(&frame, state.hits.workspace_body, "Ship");
+    assert_eq!(buffer[pos].fg, state.config.palette.blue);
 
     // A theme can use colors for small indicators that disappear as text.
     state.config.palette = Palette::catppuccin_latte();
@@ -389,6 +437,14 @@ fn task_titles_follow_status_and_keep_focus_and_wrapped_attention_visible() {
     let buffer = frame.to_ratatui_buffer().unwrap();
     let pos = cell_symbol_position(&frame, state.hits.workspace_body, "Check keyboard");
     assert_eq!(buffer[pos].fg, state.config.palette.text);
+    let pos = cell_symbol_position(&frame, state.hits.workspace_body, "Ship");
+    let ratatui::style::Color::Rgb(r, g, b) = buffer[pos].fg else {
+        panic!("expected theme RGB")
+    };
+    assert!(
+        b > r && b > g,
+        "a running task must not turn brown on light themes"
+    );
 }
 
 #[test]

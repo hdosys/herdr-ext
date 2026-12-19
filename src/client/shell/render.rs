@@ -1,4 +1,5 @@
 use super::*;
+use ratatui::style::Color;
 
 #[path = "../shell/overlays.rs"]
 mod overlays;
@@ -12,6 +13,59 @@ pub(super) use super::aggregate_navigation::navigator_rows as client_navigator_r
 pub(super) use overlays::{render_client_overlay, render_context_menu, render_global_menu};
 pub(super) use sidebar::{render_collapsed_sidebar, render_sidebar, workspace_entries};
 pub(super) use tabs::{render_tab_bar, tab_bar_status_width};
+
+// Tree and Go to use the same semantic colors, adjusted against the actual
+// row background. The terminal owns indexed colors and transparent surfaces.
+pub(super) fn task_color(
+    status: crate::api::schema::AgentStatus,
+    palette: &Palette,
+    bg: Color,
+) -> Color {
+    use crate::api::schema::AgentStatus;
+    let ink = match status {
+        AgentStatus::Working => palette.blue,
+        AgentStatus::Blocked => palette.red,
+        AgentStatus::Done => palette.green,
+        AgentStatus::Idle => palette.text,
+        AgentStatus::Unknown => palette.subtext0,
+    };
+    readable_color(ink, palette, bg)
+}
+
+pub(super) fn readable_color(color: Color, palette: &Palette, background: Color) -> Color {
+    const MIN_CONTRAST: f32 = 4.5;
+    let background = if background == Color::Reset {
+        palette.panel_bg
+    } else {
+        background
+    };
+    let (Color::Rgb(r, g, b), Color::Rgb(br, bg, bb)) = (color, background) else {
+        return color;
+    };
+    let base = crate::ui::relative_luminance((br, bg, bb)) + 0.05;
+    let readable = |rgb| {
+        let ink = crate::ui::relative_luminance(rgb) + 0.05;
+        ink.max(base) >= MIN_CONTRAST * ink.min(base)
+    };
+    if readable((r, g, b)) {
+        return color;
+    }
+    // Try small corrections first so a near-threshold blue stays vivid.
+    if color != background {
+        let toward = if base >= MIN_CONTRAST * 0.05 {
+            (0, 0, 0)
+        } else {
+            (255, 255, 255)
+        };
+        for amount in [0.1, 0.2, 0.35, 0.55] {
+            let tint = crate::ui::mix_rgb((r, g, b), toward, amount);
+            if readable(tint) {
+                return Color::Rgb(tint.0, tint.1, tint.2);
+            }
+        }
+    }
+    palette.text
+}
 
 pub(in crate::client::shell) fn render_sidebar_background(
     buffer: &mut Buffer,
