@@ -92,9 +92,11 @@ The [changelog](https://github.com/hdosys/herdr-ext/blob/master/CHANGELOG.md) re
 
 ### Current development candidate
 
-The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/bb830fd0b5983b91b107d291ecb8f186e8c8ac17) groups agents and live OpenCode tasks under their workspace by default. Task titles use your theme's colors. `?` flags work that needs attention, `✓` marks an unseen completion, `●` means working and `○` means idle. No special font is needed.
+The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/9e65c3322b771c2d107b11d14b80f9f91cd96466) groups agents and live OpenCode tasks under their workspace by default. On each machine, projects with agents come first, separated by a blank line. The rest form a compact list under `No agents`. Idle agents count, even in folded worktrees. Drag projects within a group to reorder them.
 
-Click the count on the right to fold the project's tasks. `? 4` means at least one of four entries needs attention. `Worktrees 5 ▸` counts five linked workspaces. Quiet ones start grouped. Click `Worktrees` to see them all. A single agent without subtasks shares an entry with its branch, for example `Review inputs · fix-login`.
+In the tree and **Go to**, project headings are bold and task titles use regular text. Your theme supplies blue for running tasks, red for attention, green for unseen completions and neutral text for idle agents. **Go to** keeps its original order, layout and search.
+
+Click `[4 -]` on the right to fold four tasks or `[4 +]` to show them. In `? [4 +]`, the `?` means at least one task needs attention. `✓` marks an unseen completion, `●` means working and `○` means idle. No special font is needed. `Worktrees [5 +]` counts five linked workspaces. Click `Worktrees` to see them all. A single agent without subtasks shares an entry with its branch, for example `Review inputs · fix-login`.
 
 With the default bindings, press `Ctrl+B`, then `w`, and select a workspace with `↑`/`↓`. `Space` toggles its tasks, `t` toggles the parent project's worktrees and `Enter` focuses the selection. `Page Up`, `Page Down`, `Home` and `End` scroll the tree.
 

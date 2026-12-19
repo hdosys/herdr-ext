@@ -223,11 +223,20 @@ the same width budget. Wrapped lines share one hit target. A title, terminal OSC
 label, split destination or custom token is never proof of ancestry.
 
 `sidebar::grouped_entries` supplies the visible workspace order for tree rendering,
-navigation and drag targets. It uses resolved task status and the endpoint-qualified
-preview before hiding quiet linked checkouts. Explicit expansions belong to the
-client endpoint. Group summaries have no focus index. A combined checkout row
-retains its workspace identity for navigation and context menus and its real pane
-target for agent focus. Resolve shortcuts before clearing a retained preview.
+navigation and drag targets. In Tree it determines agent presence from the full
+endpoint snapshot before hiding quiet linked checkouts. A stable sort keeps each
+repository block together and puts occupied blocks first. Resolved task status,
+explicit folds and the endpoint-qualified preview control checkout visibility.
+Neither the section divider nor group summaries take a focus index. A combined
+checkout row retains its workspace identity for navigation and context menus and
+its real pane target for agent focus. Resolve shortcuts before clearing a preview.
+
+The client cancels a tree drag when membership or catalog order changes. Drop
+slots stay within the source machine and section. A grouped destination starts
+at its earliest catalog member, even if that checkout is hidden. Display grouping
+alone never changes server order. **Go to** traverses the original catalog and
+shares `render::task_color` with Tree. Contrast adjustments use the actual row
+background for RGB colors and leave terminal-indexed colors to the terminal.
 
 The OpenCode server plugin reports `parentID` edges for the selected root through
 `pane.report_metadata.agent_tasks`. Each sequenced report replaces the previous

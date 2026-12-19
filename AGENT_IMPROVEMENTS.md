@@ -25,7 +25,10 @@ configuration repository.
   template repeated the project name and the checkout directory. When the report
   shows a different layout, reproduce just its relevant row tokens and one populated
   project in a private console. Verify both folded and expanded views, without
-  copying personal configuration or launching other configured commands.
+  copying personal configuration or launching other configured commands. For
+  grouping changes, release an agent between drag and drop, then check the
+  server's workspace list and focus. A reused row number can otherwise conceal
+  an unintended move between sections.
 
 - **Status: proposed. Reuse verified native inputs for small Candidate changes.**
   A width-only change missed the two-minute goal: 11m47s from first observation
@@ -45,9 +48,10 @@ configuration repository.
   Windows Candidate finished package validation, native startup and its own cleanup
   in 128 seconds, but the outer job still reached its 288-second deadline. A focused
   test run finished in 64 seconds with the same symptom; the warm run exited normally
-  in four seconds. Capture the executable names and exit state of remaining owned
-  children once at the job boundary on the next occurrence. Use that evidence to
-  correct the responsible build step, without weakening process containment or
+  in four seconds. A later Candidate removed its completion stamp after 132s
+  but the job reached 258s. `vctip.exe` was still running after the build driver
+  exited. Verify job membership and parentage at that boundary before attributing
+  the delay or changing the toolchain. Keep process containment intact and avoid
   rebuilding an already verified package just to diagnose the wait.
 
 - **Status: done. Validate the complete native toolchain before a cold build.**

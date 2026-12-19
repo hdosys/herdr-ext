@@ -349,9 +349,16 @@ tests remain the detailed implementation truth.
 
 The expanded desktop sidebar defaults to `tree`, including for existing configs
 without a layout setting. It lists agents under their workspace across tabs and
-adds a machine level only for multiple machines. Grouped order stays stable as
-statuses change. Priority and sorted agent views can reorder whole machines and
-the agents within each workspace. The compact rail and mobile switcher are unchanged.
+adds a machine level only for multiple machines. On each machine, projects with
+agents come first, with a blank line between projects by default. Projects without
+agents form a compact list below. The `No agents` divider appears only when both
+groups are present. An idle agent counts, even in a folded linked checkout.
+
+Each group keeps its workspace order. Folding and status changes do not move a
+project between groups. Drag projects within their group on the active machine.
+Workspace shortcuts follow the displayed order and skip the divider. Priority
+and sorted agent views can reorder whole machines and the agents within each
+workspace. The compact rail and mobile switcher are unchanged.
 
 Both Tree and Classic start at 26 columns unless a configured or saved width
 applies. Drag the divider to resize the expanded sidebar from 18 to 64 columns
@@ -362,16 +369,20 @@ Project names align on the left. A named OpenCode tab heads its task, with the
 current activity below only when different. The plain three-row agent template
 (`state_icon`, optional `machine`, `workspace`; then `tab`; then `pane`) uses
 this same presentation without repeating the workspace. Other custom agent
-templates keep their formatting. Empty projects stay in order with less emphasis.
-Only real descendants have connecting lines. Task titles use the theme's status
-colors, including on wrapped lines. `?` flags work that needs attention,
-`✓` marks an unseen completion, `●` (or `◐` in symbol mode) means working, `○`
-means idle and `·` means unknown. No icon font is required.
+templates keep their formatting. Only real descendants have connecting lines.
 
-Click the count or arrow on the right to fold agents without changing focus.
-The folded header shows the highest-priority status beside the total number of
-agents and tasks in the current view. For example, `? 4` means at least one of
-four entries needs attention. In workspace navigation (default `Ctrl+B`,
+The tree and **Go to** use bold project headings and regular-weight task titles.
+The row background shows focus or selection. Task colors come from the theme:
+blue for work in progress, red for attention, green for unseen completions and
+neutral text for idle agents. **Go to** keeps its own list, order and search.
+In the tree, `?` flags attention, `✓` marks an unseen completion, `●` (or `◐`
+in symbol mode) means working, `○` means idle and `·` means unknown. No icon
+font is required.
+
+Click `[4 -]` on the right to fold four entries without changing focus, or
+`[4 +]` to expand them. A separate status mark summarizes the agents and tasks
+in the current view. For example, `? [4 +]` means at least one of four folded
+entries needs attention. In workspace navigation (default `Ctrl+B`,
 then `w`), use `↑`/`↓` to select a workspace, `Space` to fold its tasks, `t` on
 a parent to toggle its worktrees, and `Enter` to focus. `Page Up`, `Page Down`,
 `Home` and `End` scroll the tree without changing the selection. Configured
