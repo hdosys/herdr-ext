@@ -500,6 +500,18 @@ pub(in crate::client::shell) fn grouped_entries(
         })
         .map(|(key, _)| *key)
         .collect::<HashSet<_>>();
+    // Only the desktop tree separates projects. Use the complete snapshot so
+    // filtering, folding and a transition to idle cannot move a project.
+    let occupied: HashSet<_> = if expanded.is_some() {
+        snapshot
+            .agents
+            .iter()
+            .map(|a| a.workspace_id.as_str())
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    let has_agents = |ws: &ClientShellWorkspace| occupied.contains(ws.workspace_id.as_str());
     let mut emitted = HashSet::<&str>::new();
     let mut entries = Vec::new();
     for (index, workspace) in snapshot.workspaces.iter().enumerate() {
@@ -510,6 +522,7 @@ pub(in crate::client::shell) fn grouped_entries(
         else {
             entries.push(WorkspaceEntry {
                 index,
+                project_has_agents: has_agents(workspace),
                 ..Default::default()
             });
             continue;
@@ -520,6 +533,9 @@ pub(in crate::client::shell) fn grouped_entries(
         let Some(group_members) = members.get(worktree.key.as_str()) else {
             continue;
         };
+        let project_has_agents = group_members
+            .iter()
+            .any(|&i| has_agents(&snapshot.workspaces[i]));
         let linked = |member: &usize| {
             snapshot.workspaces[*member]
                 .worktree
@@ -553,6 +569,7 @@ pub(in crate::client::shell) fn grouped_entries(
             entries.push(WorkspaceEntry {
                 index: parent,
                 group,
+                project_has_agents,
                 ..Default::default()
             });
         }
@@ -574,8 +591,13 @@ pub(in crate::client::shell) fn grouped_entries(
                 indented: true,
                 last_child: child_index + 1 == children.len(),
                 group: None,
+                project_has_agents,
             });
         }
+    }
+    if !occupied.is_empty() {
+        // Stable: retain catalog order inside both sections and every repo block.
+        entries.sort_by_key(|entry| !entry.project_has_agents);
     }
     entries
 }

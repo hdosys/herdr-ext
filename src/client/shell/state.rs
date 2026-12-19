@@ -1003,6 +1003,8 @@ pub(super) struct WorkspaceEntry {
     pub(super) indented: bool,
     pub(super) last_child: bool,
     pub(super) group: Option<WorktreeGroup>,
+    /// Includes agents on folded checkouts, not just displayed task rows.
+    pub(super) project_has_agents: bool,
 }
 
 #[derive(Clone, Copy)]

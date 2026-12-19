@@ -334,6 +334,30 @@ impl ClientShellState {
         target.filter(|t| self.navigation_target_valid(t))
     }
 
+    pub(super) fn tree_focus_visible(&self) -> bool {
+        if let Some(target) = self.tree_selection() {
+            return self
+                .hits
+                .workspaces
+                .iter()
+                .any(|hit| target.matches(&hit.endpoint_id, &hit.workspace_id));
+        }
+        let Some(active) = self.snapshot.as_deref() else {
+            return false;
+        };
+        self.hits.workspaces.iter().any(|hit| {
+            hit.endpoint_id == self.active_endpoint_id
+                && Some(&hit.workspace_id) == active.focused_workspace_id.as_ref()
+        }) || self
+            .hits
+            .agents
+            .iter()
+            .any(|(_, id)| Some(id) == active.focused_pane_id.as_ref())
+            || self.hits.endpoint_agents.iter().any(|(_, ep, id)| {
+                ep == &self.active_endpoint_id && Some(id) == active.focused_pane_id.as_ref()
+            })
+    }
+
     pub(super) fn displayed_entries(
         &self,
         endpoint: &ClientEndpointId,
@@ -608,6 +632,7 @@ impl WorktreeGroup {
 
 enum Item<'a> {
     Machine,
+    NoAgents,
     Worktrees(WorktreeGroup),
     Checkout {
         entry: WorkspaceEntry,
@@ -691,6 +716,7 @@ fn rows<'a>(
             .collect();
         let collapsed = endpoint_sidebar::collapsed_groups_for_endpoint(state, &ep.endpoint_id)
             .unwrap_or(&empty);
+        let mut previous_has_agents = false;
         for entry in tree_entries(
             snapshot,
             collapsed,
@@ -703,6 +729,16 @@ fn rows<'a>(
             let id = workspace.workspace_id.as_str();
             let agents = groups.remove(&(index, id)).unwrap_or_default();
             let indent = u16::from(machines) * 2;
+            if previous_has_agents && !entry.project_has_agents {
+                // This heading is not a workspace, click target or key index.
+                rows.push(Row {
+                    endpoint: ep,
+                    workspace: None,
+                    indent,
+                    item: Item::NoAgents,
+                });
+            }
+            previous_has_agents = entry.project_has_agents;
             if let Some(agent) = inline_worktree(entry, &agents, config) {
                 let label = checkout_label(workspace);
                 let title = [
@@ -930,14 +966,12 @@ pub(super) fn render(
         .enumerate()
         .map(
             |(i, row)| match (&row.item, rows.get(i + 1).map(|next| &next.item)) {
-                (Item::Machine, _) => 0,
-                (previous, Some(Item::Workspace { entry, .. })) if !entry.indented => {
-                    let separate = matches!(
-                        previous,
-                        Item::Agent { .. } | Item::Worktrees(_) | Item::Checkout { .. }
-                    ) || matches!(previous, Item::Workspace { entry, .. } if entry.indented);
-                    config.spaces.row_gap.max(u16::from(separate))
-                }
+                (Item::Machine | Item::NoAgents, _) => 0,
+                (_, Some(Item::NoAgents)) => config.spaces.row_gap.max(1),
+                (_, Some(Item::Workspace { entry, .. })) if !entry.indented => config
+                    .spaces
+                    .row_gap
+                    .max(u16::from(entry.project_has_agents)),
                 (Item::Agent { .. }, Some(Item::Agent { .. })) => config.agents.row_gap,
                 _ => 0,
             },

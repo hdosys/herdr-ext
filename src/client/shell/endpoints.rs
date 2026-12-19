@@ -632,6 +632,20 @@ impl ClientShellState {
                 .acknowledge_surface(&mut snapshot, surface, self.outer_focused);
         }
         let previous = self.endpoints[index].snapshot.as_deref();
+        // A newly occupied or vacated project may move past the viewport.
+        // Follow a visible selection, but never undo manual scrolling for a
+        // status, title or other presentation-only update.
+        if self.tree_active()
+            && previous.is_some_and(|old| {
+                old.agents
+                    .iter()
+                    .map(|a| &a.workspace_id)
+                    .ne(snapshot.agents.iter().map(|a| &a.workspace_id))
+            })
+            && self.tree_focus_visible()
+        {
+            self.reveal_navigation_workspace = true;
+        }
         let mut next_recency = self
             .endpoints
             .iter()

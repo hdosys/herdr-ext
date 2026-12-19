@@ -143,7 +143,8 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     assert!(rows[2].starts_with(" tools ↑2") && rows[2].contains("◐ [1 -]"));
     assert!(rows[3].starts_with("   ◐ Performance"));
     assert!(rows[4].starts_with("     Measure cold loads"));
-    assert!(rows[5].starts_with(&" ".repeat(41)) && rows[6].starts_with(" archive"));
+    assert!(rows[5].starts_with(&" ".repeat(41)));
+    assert!(rows[6].starts_with(" No agents ─") && rows[7].starts_with(" archive"));
     let buffer = frame.to_ratatui_buffer().unwrap();
     let cell = |text| &buffer[cell_symbol_position(&frame, state.hits.workspace_body, text)];
     for heading in ["tools", "archive"] {
@@ -204,6 +205,186 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     let rows = frame_rows(&state.compose(120, 25).unwrap());
     assert!(rows[3].starts_with("   ◐ 1 · Performance"));
     assert!(rows[4].starts_with("   ◐ 2 · Performance"));
+}
+
+#[test]
+fn mixed_projects_keep_stable_sections_and_skip_the_heading_during_navigation() {
+    let mut snap = project();
+    snap.agent_branches.clear();
+    snap.agents.retain(|a| a.pane_id != "pane_3");
+    snap.workspaces[0].label = "tools".into();
+    let template = snap.workspaces[0].clone();
+    let project = |id: &str| ClientShellWorkspace {
+        workspace_id: id.into(),
+        label: id.into(),
+        focused: false,
+        branch: None,
+        ..template.clone()
+    };
+    snap.workspaces = vec![
+        project("docs"),
+        template.clone(),
+        project("jobs"),
+        project("tests"),
+    ];
+    let core = &mut snap.core;
+    core.panes.truncate(1);
+    for (index, ws) in core.workspaces.iter_mut().enumerate() {
+        ws.number = index + 1;
+        if ws.focused {
+            continue;
+        }
+        ws.active_tab_id = format!("tab_{}", ws.workspace_id);
+        core.tabs.push(ClientShellTab {
+            workspace_id: ws.workspace_id.clone(),
+            tab_id: ws.active_tab_id.clone(),
+            focused: false,
+            ..core.tabs[0].clone()
+        });
+        core.panes.push(ClientShellPane {
+            workspace_id: ws.workspace_id.clone(),
+            tab_id: ws.active_tab_id.clone(),
+            pane_id: format!("pane_{}", ws.workspace_id),
+            focused: false,
+            ..core.panes[0].clone()
+        });
+    }
+    snap.agents[0].workspace_id = "tests".into();
+    snap.agents[0].tab_id = "tab_tests".into();
+    snap.agents[0].pane_id = "pane_tests".into();
+    snap.agents[0].agent_status = AgentStatus::Idle;
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snap.clone()));
+    state.set_pane_surface(surface());
+    let ids = |s: &ClientShellState| {
+        s.hits
+            .workspaces
+            .iter()
+            .map(|h| h.workspace_id.clone())
+            .collect::<Vec<_>>()
+    };
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert_eq!(ids(&state), ["ws_1", "tests", "docs", "jobs"]);
+    assert!(rows[4].starts_with(&" ".repeat(25)) && rows[5].starts_with(" tests"));
+    assert!(rows[7].starts_with(&" ".repeat(25)) && rows[8].starts_with(" No agents"));
+    assert!(rows[9].starts_with(" docs") && rows[10].starts_with(" jobs"));
+    assert!(state.active_endpoint_workspace_at((3, 8)).is_none());
+    let drag = |from, to| {
+        vec![
+            (MouseEventKind::Down(MouseButton::Left), from),
+            (MouseEventKind::Drag(MouseButton::Left), to),
+            (MouseEventKind::Up(MouseButton::Left), to),
+        ]
+        .into_iter()
+        .map(|(kind, row)| {
+            RawInputEvent::Mouse(MouseEvent {
+                kind,
+                column: 3,
+                row,
+                modifiers: KeyModifiers::NONE,
+            })
+        })
+        .collect()
+    };
+    let rejected = state.handle_raw_events(drag(2, 10));
+    assert!(rejected.actions.is_empty() && rejected.requests.is_empty());
+    let rejected = state.handle_raw_events(drag(9, 3));
+    assert!(rejected.actions.is_empty() && rejected.requests.is_empty());
+    let moved = state.handle_raw_events(drag(10, 8));
+    assert!(
+        matches!(moved.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, crate::api::schema::Method::WorkspaceMove(p) if p.workspace_id == "jobs" && p.insert_index == 0))
+    );
+    let moved = state.handle_raw_events(drag(2, 7));
+    assert!(
+        matches!(moved.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, crate::api::schema::Method::WorkspaceMove(p) if p.workspace_id == "ws_1" && p.insert_index == 4))
+    );
+    state.toggle_agent_fold(ClientEndpointId::Local, "ws_1".into());
+    state.toggle_agent_fold(ClientEndpointId::Local, "tests".into());
+    let folded = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(folded[3].starts_with(&" ".repeat(25)) && folded[4].starts_with(" tests"));
+    assert!(folded[6].starts_with(" No agents"));
+    assert_eq!(ids(&state), ["ws_1", "tests", "docs", "jobs"]);
+    state.handle_input_bytes(b"\x02");
+    state.handle_input_bytes(b"w");
+    for id in ["tests", "docs", "jobs"] {
+        state.handle_input_bytes(b"\x1b[B");
+        assert_eq!(
+            state.navigate_workspace_id.as_ref().unwrap().workspace_id,
+            id
+        );
+    }
+    let jump = state.handle_input_bytes(b"3");
+    assert!(
+        matches!(jump.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, crate::api::schema::Method::WorkspaceFocus(p) if p.workspace_id == "docs"))
+    );
+    // Go to still follows the original catalog, not the sidebar's section order.
+    state.open_navigator_overlay();
+    state.compose(110, 30).unwrap();
+    assert!(
+        matches!(&state.hits.navigator_rows[0].1, ClientNavigatorTarget::Workspace { workspace_id, .. } if workspace_id == "docs")
+    );
+    state.overlay = None;
+    let classic: Config = toml::from_str("[ui.sidebar]\nlayout = 'classic'").unwrap();
+    state.config.apply_live_config(&classic, &[], &[]);
+    state.compose(110, 30).unwrap();
+    assert_eq!(ids(&state), ["docs", "ws_1", "jobs", "tests"]);
+    state.config.apply_live_config(&Config::default(), &[], &[]);
+    // Even when folded, a linked checkout with the only agent keeps its parent in front.
+    snap.workspaces[2].worktree = Some(ClientShellWorktree {
+        key: "repo".into(),
+        label: "jobs".into(),
+        is_linked_worktree: false,
+    });
+    snap.workspaces[3].worktree = Some(ClientShellWorktree {
+        key: "repo".into(),
+        label: "jobs".into(),
+        is_linked_worktree: true,
+    });
+    state.collapsed_groups.insert("repo".into());
+    state.set_snapshot(Box::new(snap.clone()));
+    state.compose(110, 30).unwrap();
+    assert_eq!(ids(&state), ["ws_1", "jobs", "docs"]);
+    snap.agents.clear();
+    state.set_snapshot(Box::new(snap));
+    let empty = frame_rows(&state.compose(110, 30).unwrap());
+    assert_eq!(ids(&state), ["docs", "ws_1", "jobs"]);
+    assert!(!empty.iter().any(|r| r.starts_with(" No agents")));
+}
+
+#[test]
+fn regrouping_keeps_the_visible_workspace_in_view_without_resetting_manual_scroll() {
+    let mut snap = project();
+    snap.agent_branches.clear();
+    snap.agents.retain(|a| a.focused);
+    let mut state = shell(&Config::default());
+    for number in 2..12 {
+        let mut ws = snap.workspaces[0].clone();
+        ws.workspace_id = format!("ws_{number}");
+        ws.number = number;
+        ws.focused = false;
+        snap.workspaces.insert(0, ws);
+    }
+    let agent = snap.agents.pop().unwrap();
+    state.set_snapshot(Box::new(snap.clone()));
+    state.compose(100, 8).unwrap();
+    assert!(state.workspace_scroll > 0);
+    snap.agents.push(agent);
+    state.set_snapshot(Box::new(snap.clone()));
+    state.compose(100, 8).unwrap();
+    assert_eq!(state.hits.workspaces[0].workspace_id, "ws_1");
+    state.handle_input_bytes(b"\x02");
+    state.handle_input_bytes(b"w");
+    state.handle_input_bytes(b"\x1b[F");
+    state.compose(100, 8).unwrap();
+    let manual = state.workspace_scroll;
+    assert!(manual > 0);
+    snap.agents[0].agent_status = AgentStatus::Idle;
+    state.set_snapshot(Box::new(snap));
+    state.compose(100, 8).unwrap();
+    assert_eq!(state.workspace_scroll, manual);
 }
 
 #[test]

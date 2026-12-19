@@ -201,7 +201,7 @@ fn checkout_wraps(title: &str, label: &str, width: u16) -> bool {
 impl Row<'_> {
     pub(super) fn height(&self, width: u16) -> u16 {
         match &self.item {
-            Item::Machine | Item::Worktrees(_) => 1,
+            Item::Machine | Item::NoAgents | Item::Worktrees(_) => 1,
             Item::Checkout { title, label, .. } => {
                 1 + u16::from(
                     title.is_some_and(|t| {
@@ -286,6 +286,25 @@ impl Row<'_> {
                     endpoint_id: ep.endpoint_id.clone(),
                 });
                 return;
+            }
+            Item::NoAgents => {
+                let end = render::put_segment(
+                    buffer,
+                    area.x,
+                    y,
+                    area.right(),
+                    " No agents ",
+                    Style::default().fg(readable_color(
+                        palette.subtext0,
+                        palette,
+                        palette.sidebar_bg,
+                    )),
+                );
+                for x in end..area.right() {
+                    buffer[(x, y)]
+                        .set_symbol("─")
+                        .set_style(muted.fg(palette.surface1));
+                }
             }
             Item::Worktrees(group) => {
                 let Some(repo) = self.workspace.and_then(|ws| ws.worktree.as_ref()) else {
@@ -505,7 +524,7 @@ impl Row<'_> {
                     right = end.saturating_sub(2);
                 }
                 let width = right.saturating_sub(x);
-                let quiet = *count == 0 && !busy && !focused && !selected && entry.group.is_none();
+                let quiet = !entry.project_has_agents && !busy && !focused && !selected;
                 let ink = if quiet {
                     palette.subtext0
                 } else if *status == AgentStatus::Blocked && *count == 0 {

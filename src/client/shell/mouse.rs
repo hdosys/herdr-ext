@@ -508,10 +508,15 @@ impl ClientShellState {
         Some(last_index + 1)
     }
 
-    fn workspace_drop_target_at(&self, point: (u16, u16)) -> Option<(Option<String>, u16)> {
+    fn workspace_drop_target_at(
+        &self,
+        point: (u16, u16),
+        source: &str,
+    ) -> Option<(Option<String>, u16)> {
         if self.hits.workspace_body.height == 0
             || point.1 < self.hits.workspace_body.y.saturating_sub(1)
             || point.1 >= self.hits.new_workspace.y
+            || (self.tree_active() && point.0 >= self.hits.workspace_body.right())
             || self.hits.worktree_folds.iter().any(|(rect, id, _)| {
                 id != &self.active_endpoint_id && super::contains(*rect, point)
             })
@@ -558,7 +563,11 @@ impl ClientShellState {
                 .get(entry.index)
                 .is_some_and(|workspace| workspace.workspace_id == last_hit.workspace_id)
         })?;
-        let next = entries.get(last_position + 1);
+        // A clipped section ends at its own last project, even when the next
+        // off-screen entry belongs to the other section.
+        let next = entries
+            .get(last_position + 1)
+            .filter(|entry| entry.project_has_agents == entries[last_position].project_has_agents);
         if !next.is_some_and(|entry| {
             entry.indented
                 || last_hit.group_toggle.as_ref().is_some_and(|(_, key)| {
@@ -599,6 +608,37 @@ impl ClientShellState {
                 slots.push((before, row));
             }
         }
+        // A drop reorders peers, never changes whether the project has an
+        // agent. The top section ends at the divider, not at the first empty
+        // project's (possibly much earlier) position in the server catalog.
+        if entries.first().is_some_and(|e| e.project_has_agents)
+            && entries.last().is_some_and(|e| !e.project_has_agents)
+        {
+            let boundary = entries.partition_point(|entry| entry.project_has_agents);
+            let upper = entries[..boundary]
+                .iter()
+                .any(|e| snapshot.workspaces[e.index].workspace_id == source);
+            let first_empty = snapshot.workspaces[entries[boundary].index]
+                .workspace_id
+                .as_str();
+            if let Some(split) = slots
+                .iter()
+                .position(|(id, _)| id.as_deref() == Some(first_empty))
+            {
+                let divider = slots[split].1;
+                if (upper && point.1 > divider) || (!upper && point.1 < divider) {
+                    return None;
+                }
+                if upper {
+                    slots.truncate(split);
+                    slots.push((None, divider.saturating_sub(1)));
+                } else {
+                    slots.drain(..split);
+                }
+            } else if entries[last_position].project_has_agents != upper {
+                return None;
+            }
+        }
         slots
             .into_iter()
             .enumerate()
@@ -626,31 +666,29 @@ impl ClientShellState {
         if before_workspace_id == Some(source_workspace_id) {
             return None;
         }
-        let roots = snapshot
-            .workspaces
-            .iter()
-            .filter(|workspace| {
-                !workspace
-                    .worktree
-                    .as_ref()
-                    .is_some_and(|worktree| worktree.is_linked_worktree)
-            })
-            .collect::<Vec<_>>();
-        let source_position = roots
-            .iter()
-            .position(|workspace| workspace.workspace_id == source_workspace_id)?;
-        let remaining = roots
-            .iter()
-            .copied()
-            .filter(|workspace| workspace.workspace_id != source_workspace_id)
-            .collect::<Vec<_>>();
-        let insert_position = match before_workspace_id {
-            Some(target) => remaining
-                .iter()
-                .position(|workspace| workspace.workspace_id == target)?,
-            None => remaining.len(),
-        };
-        if source.worktree.is_none() && insert_position == source_position {
+        // Validate against the same section again at release. An agent may
+        // have started or exited since the last drag event.
+        let entries = self.displayed_entries(&self.active_endpoint_id, snapshot);
+        let roots = entries.iter().filter(|entry| {
+            !snapshot.workspaces[entry.index]
+                .worktree
+                .as_ref()
+                .is_some_and(|worktree| worktree.is_linked_worktree)
+        });
+        let section = roots
+            .clone()
+            .find(|e| snapshot.workspaces[e.index].workspace_id == source_workspace_id)?
+            .project_has_agents;
+        let mut peers = roots
+            .filter(|e| e.project_has_agents == section)
+            .map(|e| snapshot.workspaces[e.index].workspace_id.as_str());
+        if before_workspace_id.is_some_and(|target| !peers.clone().any(|id| id == target)) {
+            return None;
+        }
+        peers.find(|id| *id == source_workspace_id)?;
+        // A repository move can also bring a duplicate parent to the front
+        // of its block. Only plain workspaces can be ruled out by adjacency.
+        if source.worktree.is_none() && peers.next() == before_workspace_id {
             return None;
         }
 
@@ -1226,8 +1264,11 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
-                Some(ClientChromeDrag::Workspace { .. }) => {
-                    let target = self.workspace_drop_target_at(point);
+                Some(ClientChromeDrag::Workspace {
+                    source_workspace_id,
+                    ..
+                }) => {
+                    let target = self.workspace_drop_target_at(point, source_workspace_id);
                     if let Some(ClientChromeDrag::Workspace {
                         target: current, ..
                     }) = self.chrome_drag.as_mut()
@@ -1248,12 +1289,17 @@ impl ClientShellState {
                     let source_workspace_id = press.workspace_id.clone();
                     let draggable = self.endpoint_workspace_is_draggable(press);
                     if draggable {
-                        if let Some(target) = self.workspace_drop_target_at(point) {
+                        if let Some(target) =
+                            self.workspace_drop_target_at(point, &source_workspace_id)
+                        {
                             self.chrome_drag = Some(ClientChromeDrag::Workspace {
                                 source_workspace_id,
                                 target: Some(target),
                             });
                             outcome.repaint = true;
+                        } else if self.tree_active() {
+                            // A rejected drop must not turn into a focus click on release.
+                            self.workspace_press = None;
                         }
                     }
                 }
@@ -1319,7 +1365,13 @@ impl ClientShellState {
                         source_workspace_id,
                         target,
                     } => {
-                        if let Some((before_workspace_id, _)) = target {
+                        if let Some((before_workspace_id, _)) = target.filter(|slot| {
+                            !self.tree_active()
+                                || self
+                                    .workspace_drop_target_at(point, &source_workspace_id)
+                                    .as_ref()
+                                    == Some(slot)
+                        }) {
                             if let Some(method) = self.workspace_move_method(
                                 &source_workspace_id,
                                 before_workspace_id.as_deref(),
