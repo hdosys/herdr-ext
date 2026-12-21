@@ -1021,7 +1021,8 @@ pub(super) struct WorkspaceEntry {
 pub(super) struct WorktreeGroup {
     /// The catalog position of the block, which may be a hidden linked checkout.
     pub(super) first_index: usize,
-    pub(super) count: usize,
+    /// Additional workspaces revealed by opening the group, not wrapped lines.
+    pub(super) hidden: usize,
     pub(super) folded: bool,
     pub(super) status: crate::api::schema::AgentStatus,
     pub(super) single_parent: bool,

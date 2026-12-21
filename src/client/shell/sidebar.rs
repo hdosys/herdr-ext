@@ -580,7 +580,7 @@ pub(in crate::client::shell) fn grouped_entries(
         }
         let group = summary_status.map(|status| WorktreeGroup {
             first_index: index,
-            count,
+            hidden: count - children.len(),
             // If all checkouts are active, the first click must collapse
             // rather than expand an already fully visible group.
             folded: explicit || children.len() < count,

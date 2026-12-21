@@ -202,10 +202,38 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     agent.focused = false;
     snap.panes[1].tab_id = agent.tab_id.clone();
     snap.agents.push(agent);
-    state.set_snapshot(Box::new(snap));
+    state.set_snapshot(Box::new(snap.clone()));
     let rows = frame_rows(&state.compose(120, 25).unwrap());
     assert!(rows[3].starts_with("   ◐ 1 · Performance"));
     assert!(rows[4].starts_with("   ◐ 2 · Performance"));
+
+    // Two identically named tabs still have independent, clickable tasks.
+    for tab in &mut snap.tabs {
+        tab.custom_label = true;
+        tab.label = "Worktree cleanup".into();
+    }
+    snap.agents[0].title = Some("Trace lifecycle".into());
+    snap.agents[1].title = Some("Check hooks".into());
+    state.set_snapshot(Box::new(snap.clone()));
+    let rows = frame_rows(&state.compose(120, 25).unwrap());
+    for (index, activity) in [(0, "Trace lifecycle"), (1, "Check hooks")] {
+        let (rect, pane) = &state.hits.agents[index];
+        let y = usize::from(rect.y);
+        assert!(rows[y].starts_with(&format!("   ◐ {activity}")));
+        assert!(rows[y + 1].starts_with("     Worktree cleanup"));
+        let pane = pane.clone();
+        let action = state.handle_raw_events(vec![click(8, rect.y + 1)]);
+        assert!(
+            matches!(action.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+            if matches!(&request.method, crate::api::schema::Method::PaneFocus(p) if p.pane_id == pane))
+        );
+    }
+    snap.tabs[1].label = "Integration".into();
+    state.set_snapshot(Box::new(snap));
+    let rows = frame_rows(&state.compose(120, 25).unwrap());
+    assert!(
+        rows[3].starts_with("   ◐ Worktree cleanup") && rows[4].starts_with("     Trace lifecycle")
+    );
 }
 
 fn mixed_projects() -> ClientShellSnapshot {
@@ -538,14 +566,27 @@ fn clicking_an_open_remote_summary_collapses_even_when_preview_was_keeping_it_op
     // A fresh request for attention must not undo the explicit collapse.
     snap.revision += 1;
     snap.agents[0].agent_status = AgentStatus::Blocked;
-    state.set_endpoint_snapshot(&id, Box::new(snap));
+    state.set_endpoint_snapshot(&id, Box::new(snap.clone()));
     let rows = frame_rows(&state.compose(110, 30).unwrap());
-    assert!(rows[usize::from(hit.y)].contains("? ▸"));
+    assert!(rows[usize::from(hit.y)].contains("? 1 ▸"));
     assert!(!state
         .hits
         .workspaces
         .iter()
         .any(|h| h.workspace_id == "tests"));
+
+    // At minimum width, shorten the label before clipping status or digits.
+    state.sidebar_width = 18;
+    for i in 2..=12 {
+        let mut checkout = snap.workspaces[3].clone();
+        checkout.workspace_id = format!("checkout-{i}");
+        snap.workspaces.push(checkout);
+    }
+    snap.revision += 1;
+    state.set_endpoint_snapshot(&id, Box::new(snap));
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    let summary = &rows[usize::from(state.hits.worktree_folds[0].rect.y)];
+    assert!(summary.starts_with("   WT") && summary.contains("? 12 ▸"));
 }
 
 #[test]
@@ -621,7 +662,7 @@ fn project_cue_follows_the_selected_checkout_across_folds_and_machines() {
     let lines = frame_rows(&frame);
     assert_eq!(buffer[(0, 2)].bg, active);
     assert_eq!(buffer[(1, 2)].bg, plain);
-    assert!(lines[4].starts_with("   Worktrees 1 ") && lines[4].contains('▸'));
+    assert!(lines[4].starts_with("   Worktrees          1 ▸"));
     assert!(!state
         .hits
         .workspaces
@@ -689,6 +730,10 @@ fn project_cue_follows_the_selected_checkout_across_folds_and_machines() {
                 .rect
         };
         let root = hit(true, "ws_1");
+        let rows = frame_rows(&frame);
+        let summary = &rows[usize::from(root.y + 2)];
+        assert!(summary.contains("Worktrees") && summary.contains('▸'));
+        assert!(!summary.contains("0 ▸") && !summary.contains("1 ▸"));
         assert_eq!(buffer[(2, root.y)].bg, active);
         assert_eq!(buffer[(3, root.y)].bg, plain);
         assert_eq!(buffer[(2, hit(false, "ws_1").y)].bg, plain);
@@ -745,7 +790,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     state.set_snapshot(Box::new(hidden_task.clone()));
     state.set_pane_surface(surface());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
-    assert!(rows[4].starts_with("   Worktrees 2 ") && rows[4].contains("? ▸"));
+    assert!(rows[4].starts_with("   Worktrees        ? 1 ▸"));
     assert!(rows[5].contains("waiting") && !rows.iter().any(|r| r.contains("quiet")));
     assert!(rows.iter().any(|r| r.contains("? Need input")));
     assert_eq!(state.hits.workspaces.len(), 2);
@@ -761,7 +806,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     state.set_snapshot(Box::new(hidden_task.clone()));
     let rows = frame_rows(&state.compose(110, 30).unwrap());
     assert!(rows[5].contains("○ Check input") && rows[6].contains("waiting"));
-    assert!(!rows[4].contains('?'));
+    assert!(rows[4].starts_with("   Worktrees          1 ▸"));
     // The preview is the only reason this idle checkout is still at index 2.
     // Leaving preview before dispatch must not remove or shift that target.
     let jump = state.handle_input_bytes(b"2");
@@ -797,7 +842,10 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     })]);
     assert!(expand.repaint && expand.actions.is_empty() && expand.requests.is_empty());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
-    assert!(rows[4].contains("? ▾") && rows.iter().any(|r| r.contains("quiet")));
+    assert!(
+        rows[4].starts_with("   Worktrees          ? ▾")
+            && rows.iter().any(|r| r.contains("quiet"))
+    );
     assert_eq!(state.hits.workspaces.len(), 3);
     assert_eq!(state.sidebar_agent_targets().len(), 3);
     assert!(rows[5].starts_with("   ├─? Check input") && rows[6].starts_with("       waiting"));
@@ -847,7 +895,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     let rows = frame_rows(&state.compose(110, 30).unwrap());
     assert!(rows
         .iter()
-        .any(|r| r.starts_with("   Worktrees 2 ") && r.contains("? ▸")));
+        .any(|r| r.starts_with("   Worktrees ") && r.contains("? 2 ▸")));
     assert_eq!(state.hits.workspaces.len(), 1);
     assert_eq!(state.sidebar_agent_targets().len(), 1);
     state.handle_input_bytes(b"t");

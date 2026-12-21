@@ -809,6 +809,20 @@ fn rows<'a>(
                 },
             });
             let visible = if folded { Vec::new() } else { agents };
+            // Only peer tasks compete for a heading. A nested pane sharing
+            // its root's tab or a matching title elsewhere is not a duplicate.
+            let mut headings = HashMap::new();
+            if visible.len() > 1 {
+                for node in visible.iter().filter(|node| node.depth == 0) {
+                    if let Some(tab) = node
+                        .pane
+                        .and_then(|a| tabs.get(a.tab_id.as_str()))
+                        .filter(|t| t.custom_label)
+                    {
+                        *headings.entry(tab.label.trim()).or_insert(0usize) += 1;
+                    }
+                }
+            }
             for node in visible {
                 let mut custom = None;
                 let mut detail = None;
@@ -871,11 +885,19 @@ fn rows<'a>(
                         && (compact
                             || (custom.is_none() && agent.agent.as_deref() == Some("opencode")));
                     if let Some(tab) = named_tab.filter(|_| task_header) {
-                        detail = task
+                        let activity = task
                             .or(pane_title)
                             .or(session_title.filter(distinct))
                             .filter(|text| *text != tab);
-                        tab.to_owned()
+                        if let Some(activity) =
+                            activity.filter(|_| headings.get(tab).is_some_and(|n| *n > 1))
+                        {
+                            detail = Some(tab);
+                            activity.to_owned()
+                        } else {
+                            detail = activity;
+                            tab.to_owned()
+                        }
                     } else if let Some(auto) = tab
                         .filter(|t| compact && node.depth == 0 && !t.custom_label)
                         .map(|t| t.label.trim())

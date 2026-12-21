@@ -12,12 +12,12 @@ fn task_mark(status: AgentStatus, config: &ClientShellConfig) -> &'static str {
     }
 }
 
-// Keep a generous hit area without painting a button. A task count is only
-// useful when folded; the checkout count belongs beside the Worktrees label.
+// The number always means how many entries opening the group will reveal.
+// Keep a generous hit area without painting a button or a misleading zero.
 fn fold_control(
     buffer: &mut Buffer,
     area: Rect,
-    hidden_tasks: Option<usize>,
+    hidden: usize,
     folded: bool,
     status: AgentStatus,
     config: &ClientShellConfig,
@@ -31,8 +31,8 @@ fn fold_control(
     let style = Style::default().fg(readable_color(palette.subtext0, palette, bg));
     put_right_text(buffer, area, area.y, if folded { "▸" } else { "▾" }, style);
     let mut width = 1;
-    if let Some(count) = hidden_tasks {
-        let text = count.to_string();
+    if folded && hidden > 0 {
+        let text = hidden.to_string();
         let digits = display_width(&text);
         if digits + 2 + 2 * u16::from(busy) <= area.width {
             width = digits + 2;
@@ -306,7 +306,7 @@ impl Row<'_> {
                 let hit = fold_control(
                     buffer,
                     area,
-                    None,
+                    group.hidden,
                     group.folded,
                     group.status,
                     config,
@@ -314,25 +314,17 @@ impl Row<'_> {
                 );
                 let x = area.x + if area.width >= 20 { 3 } else { 1 };
                 let label_width = hit.x.saturating_sub(x + 1);
-                let label = format!("Worktrees {}", group.count);
-                let label = if display_width(&label) <= label_width {
-                    label
+                let label = if display_width("Worktrees") <= label_width {
+                    "Worktrees"
                 } else {
-                    format!("WT {}", group.count)
+                    "WT"
                 };
                 let style = Style::default().fg(readable_color(
                     palette.subtext0,
                     palette,
                     palette.sidebar_bg,
                 ));
-                put_text(
-                    buffer,
-                    x,
-                    y,
-                    label_width,
-                    &crate::ui::truncate_end(&label, label_width.into()),
-                    style,
-                );
+                put_text(buffer, x, y, label_width, label, style);
                 // Cached rows also exclude cross-machine drag destinations.
                 // The input handler checks online status before toggling.
                 hits.worktree_folds.push(WorktreeFoldHit {
@@ -442,9 +434,7 @@ impl Row<'_> {
                 marked_parent,
                 tokens,
             } => {
-                let (Some(ws), Some(snapshot)) = (self.workspace, ep.snapshot.as_deref()) else {
-                    return;
-                };
+                let Some(ws) = self.workspace else { return };
                 let selected = state
                     .selected_workspace_id
                     .is_some_and(|target| target.matches(&ep.endpoint_id, &ws.workspace_id));
@@ -474,23 +464,33 @@ impl Row<'_> {
                     };
                     buffer.set_style(Rect::new(area.x, y, 1, 1), Style::default().bg(cue));
                 }
-                let empty = HashSet::new();
-                let groups =
-                    endpoint_sidebar::collapsed_groups_for_endpoint(state, &ep.endpoint_id)
-                        .unwrap_or(&empty);
-                let group_toggle = entry.group.filter(|g| !g.summary_row).and_then(|_| {
-                    sidebar::render_parent_group_toggle(
+                let mut end = area.right();
+                let group_toggle = entry.group.filter(|g| !g.summary_row).and_then(|group| {
+                    let repo = ws.worktree.as_ref()?;
+                    // A lone checkout can share the heading's disclosure. Keep
+                    // its arrow anchor for drag geometry and the whole hit for clicks.
+                    let hit = fold_control(
                         buffer,
-                        rect,
-                        snapshot,
-                        entry.index,
-                        groups,
-                        palette,
-                    )
+                        area,
+                        group.hidden,
+                        group.folded,
+                        if *count == 0 {
+                            *status
+                        } else {
+                            AgentStatus::Unknown
+                        },
+                        config,
+                        bg,
+                    );
+                    end = hit.x.saturating_sub(1);
+                    hits.worktree_folds.push(WorktreeFoldHit {
+                        rect: hit,
+                        endpoint_id: ep.endpoint_id.clone(),
+                        key: repo.key.clone(),
+                        folded: group.folded,
+                    });
+                    Some((Rect::new(hit.right() - 1, y, 1, 1), repo.key.clone()))
                 });
-                let end = rect
-                    .right()
-                    .saturating_sub(if group_toggle.is_some() { 2 } else { 0 });
                 let mut x = area.x + 1;
                 if entry.indented {
                     x = render::put_segment(
@@ -517,15 +517,7 @@ impl Row<'_> {
                 );
                 if *count > 0 && end.saturating_sub(x) >= 5 {
                     let controls = Rect::new(x + 2, y, end - x - 2, 1);
-                    let hit = fold_control(
-                        buffer,
-                        controls,
-                        folded.then_some(*count),
-                        *folded,
-                        *status,
-                        config,
-                        bg,
-                    );
+                    let hit = fold_control(buffer, controls, *count, *folded, *status, config, bg);
                     if ep.status == ClientEndpointStatus::Online {
                         hits.agent_folds.push((
                             hit,
@@ -534,7 +526,7 @@ impl Row<'_> {
                         ));
                     }
                     right = hit.x.saturating_sub(1);
-                } else if busy && end.saturating_sub(x) >= 3 {
+                } else if busy && group_toggle.is_none() && end.saturating_sub(x) >= 3 {
                     put_text(
                         buffer,
                         end - 1,
