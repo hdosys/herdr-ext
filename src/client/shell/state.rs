@@ -88,7 +88,7 @@ pub(super) enum ClientMobileTarget {
 #[derive(Default)]
 pub(super) struct ShellHitMap {
     pub(super) agent_folds: Vec<(Rect, ClientEndpointId, String)>,
-    pub(super) worktree_folds: Vec<(Rect, ClientEndpointId, String)>,
+    pub(super) worktree_folds: Vec<WorktreeFoldHit>,
     pub(super) machines: Vec<MachineHit>,
     pub(super) workspaces: Vec<WorkspaceHit>,
     pub(super) workspace_body: Rect,
@@ -236,6 +236,13 @@ pub(super) enum ClientChromeDrag {
         last_sent_offset: Option<usize>,
         last_sent_at: Option<std::time::Instant>,
     },
+}
+
+pub(super) struct WorktreeFoldHit {
+    pub(super) rect: Rect,
+    pub(super) endpoint_id: ClientEndpointId,
+    pub(super) key: String,
+    pub(super) folded: bool,
 }
 
 pub(super) struct WorkspaceHit {
@@ -895,6 +902,9 @@ pub(crate) struct ClientShellState {
     pub(super) remote_collapsed_groups: HashMap<ClientEndpointId, HashSet<String>>,
     pub(super) folded_agents: HashMap<ClientEndpointId, HashSet<String>>,
     pub(super) workspace_scroll: usize,
+    /// Last offset at which the selected tree row was fully displayed. Unlike
+    /// mouse hits, this survives a pending surface and disabled mouse capture.
+    pub(super) visible_tree_selection_at: Option<usize>,
     pub(super) agent_scroll: usize,
     pub(super) pending_agent_reveal: Option<(ClientEndpointId, String)>,
     pub(super) tab_scroll: usize,
@@ -1084,6 +1094,7 @@ impl ClientShellState {
             remote_collapsed_groups,
             folded_agents: HashMap::new(),
             workspace_scroll: 0,
+            visible_tree_selection_at: None,
             agent_scroll: 0,
             pending_agent_reveal: None,
             tab_scroll: 0,
@@ -1223,6 +1234,15 @@ impl ClientShellState {
 
     pub(super) fn toggle_collapsed_group(&mut self, endpoint_id: &ClientEndpointId, key: String) {
         let expand = self.group_is_collapsed(endpoint_id, &key);
+        self.set_group_expanded(endpoint_id, key, expand);
+    }
+
+    pub(super) fn set_group_expanded(
+        &mut self,
+        endpoint_id: &ClientEndpointId,
+        key: String,
+        expand: bool,
+    ) {
         if self.tree_active() {
             if let Some(ep) = self
                 .endpoints
@@ -1339,6 +1359,7 @@ impl ClientShellState {
         self.workspace_press = None;
         self.tab_press = None;
         self.workspace_scroll = 0;
+        self.visible_tree_selection_at = None;
         self.agent_scroll = 0;
         self.tab_scroll = 0;
         self.mobile_switcher_scroll = 0;

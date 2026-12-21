@@ -486,8 +486,7 @@ fn regrouping_keeps_the_visible_workspace_in_view_without_resetting_manual_scrol
     assert_eq!(state.workspace_scroll, manual);
 }
 
-#[test]
-fn project_cue_follows_the_selected_checkout_across_folds_and_machines() {
+fn single_checkout_project() -> ClientShellSnapshot {
     let mut snap = mixed_projects();
     for (index, linked) in [(1, false), (3, true)] {
         snap.workspaces[index].worktree = Some(ClientShellWorktree {
@@ -496,6 +495,120 @@ fn project_cue_follows_the_selected_checkout_across_folds_and_machines() {
             is_linked_worktree: linked,
         });
     }
+    snap
+}
+
+#[test]
+fn clicking_an_open_remote_summary_collapses_even_when_preview_was_keeping_it_open() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_snapshot(Box::new(snapshot()));
+    state.set_pane_surface(surface());
+    let mut remote = local_endpoint();
+    remote.endpoint_id = ClientEndpointId::Ssh(
+        crate::client::endpoint::ProfileId::parse("0123456789abcdef0123456789abcdef").unwrap(),
+    );
+    let id = remote.endpoint_id.clone();
+    state.endpoints.push(remote);
+    let mut snap = single_checkout_project();
+    snap.boot_id = "remote".into();
+    snap.agents[0].agent_status = AgentStatus::Blocked;
+    state.set_endpoint_snapshot(&id, Box::new(snap.clone()));
+    state.compose(110, 30).unwrap();
+    for key in [b"\x02".as_slice(), b"w", b"\x1b[B", b"\x1b[B"] {
+        state.handle_input_bytes(key);
+    }
+    assert_eq!(
+        state.navigate_workspace_id,
+        state.navigation_target(&id, "tests")
+    );
+    snap.revision += 1;
+    snap.agents[0].agent_status = AgentStatus::Idle;
+    state.set_endpoint_snapshot(&id, Box::new(snap.clone()));
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    let hit = state.hits.worktree_folds[0].rect;
+    assert!(rows[usize::from(hit.y)].contains('▾'));
+    let click = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hit.right() - 1,
+        row: hit.y,
+        modifiers: KeyModifiers::NONE,
+    })]);
+    assert!(click.repaint && click.actions.is_empty() && click.requests.is_empty());
+    assert!(state.navigate_workspace_id.is_none());
+    // A fresh request for attention must not undo the explicit collapse.
+    snap.revision += 1;
+    snap.agents[0].agent_status = AgentStatus::Blocked;
+    state.set_endpoint_snapshot(&id, Box::new(snap));
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(rows[usize::from(hit.y)].contains("? ▸"));
+    assert!(!state
+        .hits
+        .workspaces
+        .iter()
+        .any(|h| h.workspace_id == "tests"));
+}
+
+#[test]
+fn automatic_checkout_reveal_keeps_a_visible_preview_but_respects_home() {
+    let mut snap = single_checkout_project();
+    snap.workspaces.swap(0, 3);
+    for (index, linked) in [(2, false), (3, true)] {
+        snap.workspaces[index].worktree = Some(ClientShellWorktree {
+            key: "other".into(),
+            label: "jobs".into(),
+            is_linked_worktree: linked,
+        });
+    }
+    snap.agents[0].title = None;
+    snap.agents[1].title = Some("Build".into());
+    let docs = ClientShellAgent {
+        workspace_id: "docs".into(),
+        pane_id: "pane_docs".into(),
+        tab_id: "tab_docs".into(),
+        ..snap.agents[0].clone()
+    };
+    snap.agents.push(docs);
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.sidebar_width = 18;
+    state.config.spaces.row_gap = 0;
+    state.set_snapshot(Box::new(snap.clone()));
+    state.set_pane_surface(surface());
+    state.compose(100, 9).unwrap();
+    for key in [b"\x02".as_slice(), b"w", b"\x1b[B", b"\x1b[B"] {
+        state.handle_input_bytes(key);
+    }
+    let selected = state.navigation_target(&ClientEndpointId::Local, "docs");
+    assert_eq!(state.navigate_workspace_id, selected);
+    assert!(frame_rows(&state.compose(100, 9).unwrap())[7].contains("docs"));
+    assert_eq!(state.workspace_scroll, 0);
+
+    // Surface-first delivery clears the old hit map before the status change.
+    snap.revision += 1;
+    snap.agents[0].agent_status = AgentStatus::Working;
+    state.set_pane_surface(PaneSurfaceFrame {
+        projection_revision: snap.revision,
+        ..surface()
+    });
+    state.set_snapshot(Box::new(snap.clone()));
+    let frame = state.compose(100, 9).unwrap();
+    assert_eq!(state.navigate_workspace_id, selected);
+    assert!(frame_rows(&frame)[7].contains("docs"));
+    assert!(state.workspace_scroll > 0);
+    let buffer = frame.to_ratatui_buffer().unwrap();
+    assert_eq!(buffer[(0, 6)].bg, buffer[(7, 7)].bg);
+    assert_ne!(buffer[(0, 6)].bg, buffer[(1, 6)].bg);
+
+    state.handle_input_bytes(b"\x1b[H");
+    snap.agents[0].agent_status = AgentStatus::Blocked;
+    state.set_snapshot(Box::new(snap));
+    let rows = frame_rows(&state.compose(100, 9).unwrap());
+    assert_eq!(state.workspace_scroll, 0);
+    assert!(rows[2].contains("tools") && !rows[7].contains("docs"));
+}
+
+#[test]
+fn project_cue_follows_the_selected_checkout_across_folds_and_machines() {
+    let mut snap = single_checkout_project();
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.config.palette = Palette::catppuccin_latte();
     state.set_snapshot(Box::new(snap.clone()));
@@ -675,7 +788,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     );
     state.set_snapshot(Box::new(snap.clone()));
     state.compose(110, 30).unwrap();
-    let hit = state.hits.worktree_folds[0].0;
+    let hit = state.hits.worktree_folds[0].rect;
     let expand = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
         column: 5,

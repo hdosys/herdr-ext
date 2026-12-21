@@ -335,8 +335,12 @@ impl Row<'_> {
                 );
                 // Cached rows also exclude cross-machine drag destinations.
                 // The input handler checks online status before toggling.
-                hits.worktree_folds
-                    .push((rect, ep.endpoint_id.clone(), repo.key.clone()));
+                hits.worktree_folds.push(WorktreeFoldHit {
+                    rect,
+                    endpoint_id: ep.endpoint_id.clone(),
+                    key: repo.key.clone(),
+                    folded: group.folded,
+                });
             }
             Item::Checkout {
                 entry,

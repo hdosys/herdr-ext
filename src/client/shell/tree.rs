@@ -334,30 +334,6 @@ impl ClientShellState {
         target.filter(|t| self.navigation_target_valid(t))
     }
 
-    pub(super) fn tree_focus_visible(&self) -> bool {
-        if let Some(target) = self.tree_selection() {
-            return self
-                .hits
-                .workspaces
-                .iter()
-                .any(|hit| target.matches(&hit.endpoint_id, &hit.workspace_id));
-        }
-        let Some(active) = self.snapshot.as_deref() else {
-            return false;
-        };
-        self.hits.workspaces.iter().any(|hit| {
-            hit.endpoint_id == self.active_endpoint_id
-                && Some(&hit.workspace_id) == active.focused_workspace_id.as_ref()
-        }) || self
-            .hits
-            .agents
-            .iter()
-            .any(|(_, id)| Some(id) == active.focused_pane_id.as_ref())
-            || self.hits.endpoint_agents.iter().any(|(_, ep, id)| {
-                ep == &self.active_endpoint_id && Some(id) == active.focused_pane_id.as_ref()
-            })
-    }
-
     pub(super) fn displayed_entries(
         &self,
         endpoint: &ClientEndpointId,
@@ -954,6 +930,7 @@ pub(super) fn render(
     state: &mut ShellRenderState<'_>,
     hits: &mut ShellHitMap,
 ) {
+    *state.visible_tree_selection_at = None;
     if area.is_empty() {
         return;
     }
@@ -1003,7 +980,7 @@ pub(super) fn render(
     }
     let navigation = std::mem::take(state.reveal_navigation_workspace);
     let reveal = std::mem::take(state.reveal_focused_workspace);
-    if navigation || reveal {
+    let target = {
         let selected = state.selected_workspace_id;
         let focused_pane = active.and_then(|snapshot| snapshot.focused_pane_id.as_deref());
         let mut workspace = None;
@@ -1043,7 +1020,7 @@ pub(super) fn render(
                 None
             })
             .or(workspace);
-        if let Some(target) = target {
+        if let Some(target) = target.filter(|_| navigation || reveal) {
             // When a project moves up, reveal its heading along with the
             // focused task if both fit. A long block still prioritizes the task.
             let mut start = *state.workspace_scroll;
@@ -1056,7 +1033,8 @@ pub(super) fn render(
             *state.workspace_scroll =
                 scroll::list_scroll_start_to_reveal(&heights, &gaps, body.height, start, target);
         }
-    }
+        target
+    };
     let metrics =
         scroll::list_scroll_metrics(&heights, &gaps, body.height, *state.workspace_scroll);
     *state.workspace_scroll = metrics
@@ -1064,6 +1042,10 @@ pub(super) fn render(
         .saturating_sub(metrics.offset_from_bottom);
     hits.workspace_max_scroll = metrics.max_offset_from_bottom;
     hits.workspace_scroll_metrics = Some(metrics);
+    let start = *state.workspace_scroll;
+    if target.is_some_and(|index| (start..start + metrics.viewport_rows).contains(&index)) {
+        *state.visible_tree_selection_at = Some(start);
+    }
     if let Some(Row {
         workspace: Some(ws),
         item: item @ (Item::Agent { .. } | Item::Worktrees(_)),

@@ -17,7 +17,7 @@ pub(crate) struct ClientShellEndpoint {
     /// Connection generation that produced `snapshot`. `None` is reserved for local tests.
     pub(crate) snapshot_generation: Option<u64>,
     pub(crate) agent_recency: HashMap<String, u64>,
-    /// An explicit expansion overrides the tree's grouping of multiple linked checkouts.
+    /// An explicit expansion keeps quiet linked checkouts visible.
     pub(super) expanded_worktrees: HashSet<String>,
     pub(super) agent_presentation: super::endpoint_agent_state::EndpointAgentPresentation,
     pub(crate) agent_view_projection: Option<ClientEndpointAgentViewProjection>,
@@ -603,7 +603,7 @@ impl ClientShellState {
             self.hits.agent_folds.retain(|(_, ep, _)| ep != endpoint_id);
             self.hits
                 .worktree_folds
-                .retain(|(_, ep, _)| ep != endpoint_id);
+                .retain(|hit| &hit.endpoint_id != endpoint_id);
             self.hits
                 .workspaces
                 .retain(|hit| &hit.endpoint_id != endpoint_id);
@@ -632,9 +632,6 @@ impl ClientShellState {
                 .acknowledge_surface(&mut snapshot, surface, self.outer_focused);
         }
         let previous = self.endpoints[index].snapshot.as_deref();
-        // A newly occupied or vacated project may move past the viewport.
-        // Follow a visible selection, but never undo manual scrolling for a
-        // status, title or other presentation-only update.
         if self.tree_active() {
             let membership_changed = previous.is_some_and(|old| {
                 old.agents
@@ -642,7 +639,27 @@ impl ClientShellState {
                     .map(|a| &a.workspace_id)
                     .ne(snapshot.agents.iter().map(|a| &a.workspace_id))
             });
-            if membership_changed && self.tree_focus_visible() {
+            // A linked checkout can appear or disappear without its agent
+            // joining or leaving. Keep a visible row in view, but don't undo
+            // an intervening manual scroll or follow an off-screen selection.
+            fn checkouts(
+                s: &ClientShellSnapshot,
+            ) -> impl Iterator<Item = (&str, bool, crate::api::schema::AgentStatus)> {
+                s.workspaces.iter().filter_map(|ws| {
+                    ws.worktree.as_ref()?.is_linked_worktree.then_some((
+                        ws.workspace_id.as_str(),
+                        ws.focused,
+                        ws.agent_status,
+                    ))
+                })
+            }
+            if self.visible_tree_selection_at == Some(self.workspace_scroll)
+                && (membership_changed
+                    || previous.is_some_and(|old| {
+                        checkouts(old).ne(checkouts(&snapshot))
+                            || old.agent_branches != snapshot.agent_branches
+                    }))
+            {
                 self.reveal_navigation_workspace = true;
             }
             // Both section ends use the same end-of-catalog sentinel. A

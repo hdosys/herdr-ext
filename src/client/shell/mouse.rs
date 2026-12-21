@@ -517,8 +517,8 @@ impl ClientShellState {
             || point.1 < self.hits.workspace_body.y.saturating_sub(1)
             || point.1 >= self.hits.new_workspace.y
             || (self.tree_active() && point.0 >= self.hits.workspace_body.right())
-            || self.hits.worktree_folds.iter().any(|(rect, id, _)| {
-                id != &self.active_endpoint_id && super::contains(*rect, point)
+            || self.hits.worktree_folds.iter().any(|hit| {
+                hit.endpoint_id != self.active_endpoint_id && super::contains(hit.rect, point)
             })
             || self.hits.endpoint_agents.iter().any(|(rect, id, _)| {
                 id != &self.active_endpoint_id && super::contains(*rect, point)
@@ -614,8 +614,8 @@ impl ClientShellState {
                     self.hits
                         .worktree_folds
                         .iter()
-                        .filter(|(_, ep, _)| ep == &self.active_endpoint_id)
-                        .map(|(rect, _, _)| rect.bottom()),
+                        .filter(|hit| hit.endpoint_id == self.active_endpoint_id)
+                        .map(|hit| hit.rect.bottom()),
                 )
                 .filter(|_| self.tree_active())
                 .fold(last_hit.rect.bottom(), u16::max);
@@ -2208,25 +2208,31 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                // Cancelling a foreign preview on mouse-down may have hidden
+                // the last visible checkout. Follow the arrow the user saw.
                 let group_toggle = self
                     .hits
                     .worktree_folds
                     .iter()
-                    .find_map(|(rect, endpoint, key)| {
-                        super::contains(*rect, point).then(|| (endpoint.clone(), key.clone()))
-                    })
+                    .find(|hit| super::contains(hit.rect, point))
+                    .map(|hit| (hit.endpoint_id.clone(), hit.key.clone(), hit.folded))
                     .or_else(|| {
                         self.hits.workspaces.iter().find_map(|hit| {
                             let (rect, key) = hit.group_toggle.as_ref()?;
-                            super::contains(*rect, point)
-                                .then(|| (hit.endpoint_id.clone(), key.clone()))
+                            super::contains(*rect, point).then(|| {
+                                (
+                                    hit.endpoint_id.clone(),
+                                    key.clone(),
+                                    self.group_is_collapsed(&hit.endpoint_id, key),
+                                )
+                            })
                         })
                     });
-                if let Some((endpoint_id, key)) = group_toggle {
+                if let Some((endpoint_id, key, expand)) = group_toggle {
                     if self.tree_active() && !self.endpoint_is_online(&endpoint_id) {
                         return;
                     }
-                    self.toggle_collapsed_group(&endpoint_id, key);
+                    self.set_group_expanded(&endpoint_id, key, expand);
                     outcome.repaint = true;
                     self.persist_chrome_preferences(outcome);
                     return;
