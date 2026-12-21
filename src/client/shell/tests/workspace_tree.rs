@@ -70,7 +70,7 @@ fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
     let mut state = shell(&Config::default());
     let frame = state.compose(106, 20).unwrap();
     let rows = frame_rows(&frame);
-    assert!(rows[2].starts_with(" client-shell") && rows[2].contains("? [4 -]"));
+    assert!(rows[2].starts_with(" client-shell") && rows[2].contains("? ▾"));
     assert!(rows[3].starts_with("   ● Ship release"));
     assert!(rows[4].starts_with("   └─● Check input"));
     assert!(rows[5].starts_with("     └─? Check keyboard"));
@@ -99,7 +99,7 @@ fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
     state.handle_input_bytes(b"w");
     state.handle_input_bytes(b" ");
     let folded = frame_rows(&state.compose(106, 20).unwrap());
-    assert!(folded[2].starts_with(" client-shell") && folded[2].contains("? [4 +]"));
+    assert!(folded[2].starts_with(" client-shell") && folded[2].contains("? 4 ▸"));
     assert!(state.hits.agents.is_empty() && state.sidebar_agent_targets().is_empty());
     state.handle_input_bytes(b" ");
     state.compose(106, 20).unwrap();
@@ -140,7 +140,7 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     state.set_snapshot(Box::new(snap.clone()));
     let frame = state.compose(120, 25).unwrap();
     let rows = frame_rows(&frame);
-    assert!(rows[2].starts_with(" tools ↑2") && rows[2].contains("◐ [1 -]"));
+    assert!(rows[2].starts_with(" tools ↑2") && rows[2].contains("◐ ▾"));
     assert!(rows[3].starts_with("   ◐ Performance"));
     assert!(rows[4].starts_with("     Measure cold loads"));
     assert!(rows[5].starts_with(&" ".repeat(41)));
@@ -150,7 +150,7 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     for heading in ["tools", "archive"] {
         assert!(cell(heading).modifier.contains(Modifier::BOLD));
     }
-    for text in ["Performance", "Measure cold loads", "[1 -]"] {
+    for text in ["Performance", "Measure cold loads", "▾"] {
         assert!(!cell(text).modifier.contains(Modifier::BOLD));
     }
     assert_ne!(cell("Performance").fg, cell("Measure cold loads").fg);
@@ -172,7 +172,8 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     );
     let fold = state.hits.agent_folds[0].0;
     assert_eq!(fold.right(), state.hits.sidebar_divider.x);
-    let folded = state.handle_raw_events(vec![click(fold.x + 2, fold.y)]);
+    assert!(fold.width >= 3);
+    let folded = state.handle_raw_events(vec![click(fold.x + 1, fold.y)]);
     assert!(folded.repaint && folded.actions.is_empty());
     state.compose(120, 25).unwrap();
     assert!(state.hits.agents.is_empty());
@@ -486,6 +487,103 @@ fn regrouping_keeps_the_visible_workspace_in_view_without_resetting_manual_scrol
 }
 
 #[test]
+fn project_cue_follows_the_selected_checkout_across_folds_and_machines() {
+    let mut snap = mixed_projects();
+    for (index, linked) in [(1, false), (3, true)] {
+        snap.workspaces[index].worktree = Some(ClientShellWorktree {
+            key: "repo".into(),
+            label: "tools".into(),
+            is_linked_worktree: linked,
+        });
+    }
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.config.palette = Palette::catppuccin_latte();
+    state.set_snapshot(Box::new(snap.clone()));
+    state.set_pane_surface(surface());
+    let active = state.config.palette.active_row_bg;
+    let plain = state.config.palette.sidebar_bg;
+    let preview = state.config.palette.selection_bg;
+    let frame = state.compose(110, 30).unwrap();
+    let buffer = frame.to_ratatui_buffer().unwrap();
+    let lines = frame_rows(&frame);
+    assert_eq!(buffer[(0, 2)].bg, active);
+    assert_eq!(buffer[(1, 2)].bg, plain);
+    assert!(lines[4].starts_with("   Worktrees 1 ") && lines[4].contains('▸'));
+    assert!(!state
+        .hits
+        .workspaces
+        .iter()
+        .any(|h| h.workspace_id == "tests"));
+
+    // The preview, not the live parent task, owns the cue and row highlight.
+    for key in [b"\x02".as_slice(), b"w", b"t", b"\x1b[B"] {
+        state.handle_input_bytes(key);
+    }
+    let buffer = state.compose(110, 30).unwrap().to_ratatui_buffer().unwrap();
+    assert_eq!(state.hits.workspaces[1].workspace_id, "tests");
+    assert_eq!(buffer[(0, 2)].bg, preview);
+    assert_eq!(buffer[(1, 2)].bg, plain);
+    assert_eq!(buffer[(7, state.hits.workspaces[1].rect.y)].bg, preview);
+    state.handle_input_bytes(b"\x1b[B");
+    let buffer = state.compose(110, 30).unwrap().to_ratatui_buffer().unwrap();
+    assert_eq!(
+        buffer[(0, 2)].bg,
+        plain,
+        "the cue must leave the previous project"
+    );
+    state.handle_input_bytes(b"\x1b");
+
+    // A real checkout stays visible even after an explicit collapse. The same
+    // repository key and workspace IDs on another machine must not light up.
+    snap.focused_workspace_id = Some("tests".into());
+    snap.focused_tab_id = Some("tab_tests".into());
+    snap.focused_pane_id = Some("pane_tests".into());
+    for ws in &mut snap.workspaces {
+        ws.focused = ws.workspace_id == "tests";
+    }
+    for tab in &mut snap.tabs {
+        tab.focused = tab.workspace_id == "tests";
+    }
+    for pane in &mut snap.panes {
+        pane.focused = pane.workspace_id == "tests";
+    }
+    for agent in &mut snap.agents {
+        agent.focused = agent.workspace_id == "tests";
+    }
+    state.set_snapshot(Box::new(snap.clone()));
+    state.toggle_collapsed_group(&ClientEndpointId::Local, "repo".into());
+    let mut remote = local_endpoint();
+    remote.endpoint_id = ClientEndpointId::Ssh(
+        crate::client::endpoint::ProfileId::parse("0123456789abcdef0123456789abcdef").unwrap(),
+    );
+    let id = remote.endpoint_id.clone();
+    state.endpoints.push(remote);
+    state.set_endpoint_snapshot(&id, Box::new(snap.clone()));
+    for with_agent in [true, false] {
+        if !with_agent {
+            snap.agents.retain(|a| a.workspace_id != "tests");
+            state.set_snapshot(Box::new(snap.clone()));
+        }
+        let frame = state.compose(110, 32).unwrap();
+        let buffer = frame.to_ratatui_buffer().unwrap();
+        let hit = |local, name: &str| {
+            state
+                .hits
+                .workspaces
+                .iter()
+                .find(|h| h.endpoint_id.is_local() == local && h.workspace_id == name)
+                .unwrap()
+                .rect
+        };
+        let root = hit(true, "ws_1");
+        assert_eq!(buffer[(2, root.y)].bg, active);
+        assert_eq!(buffer[(3, root.y)].bg, plain);
+        assert_eq!(buffer[(2, hit(false, "ws_1").y)].bg, plain);
+        assert_eq!(buffer[(9, hit(true, "tests").y)].bg, active);
+    }
+}
+
+#[test]
 fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target() {
     let mut snap = project();
     snap.agent_branches.clear();
@@ -534,7 +632,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     state.set_snapshot(Box::new(hidden_task.clone()));
     state.set_pane_surface(surface());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
-    assert!(rows[4].starts_with("   Worktrees") && rows[4].contains("? [2 +]"));
+    assert!(rows[4].starts_with("   Worktrees 2 ") && rows[4].contains("? ▸"));
     assert!(rows[5].contains("waiting") && !rows.iter().any(|r| r.contains("quiet")));
     assert!(rows.iter().any(|r| r.contains("? Need input")));
     assert_eq!(state.hits.workspaces.len(), 2);
@@ -586,7 +684,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     })]);
     assert!(expand.repaint && expand.actions.is_empty() && expand.requests.is_empty());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
-    assert!(rows[4].contains("? [2 -]") && rows.iter().any(|r| r.contains("quiet")));
+    assert!(rows[4].contains("? ▾") && rows.iter().any(|r| r.contains("quiet")));
     assert_eq!(state.hits.workspaces.len(), 3);
     assert_eq!(state.sidebar_agent_targets().len(), 3);
     assert!(rows[5].starts_with("   ├─? Check input") && rows[6].starts_with("       waiting"));
@@ -636,7 +734,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     let rows = frame_rows(&state.compose(110, 30).unwrap());
     assert!(rows
         .iter()
-        .any(|r| r.starts_with("   Worktrees") && r.contains("? [2 +]")));
+        .any(|r| r.starts_with("   Worktrees 2 ") && r.contains("? ▸")));
     assert_eq!(state.hits.workspaces.len(), 1);
     assert_eq!(state.sidebar_agent_targets().len(), 1);
     state.handle_input_bytes(b"t");
@@ -669,8 +767,8 @@ fn task_titles_follow_status_and_keep_focus_and_wrapped_attention_visible() {
     assert_eq!(cell("✓").fg, palette.green);
     assert_eq!(cell("Check input").fg, palette.green);
     assert_eq!(cell("Read logs").fg, palette.text);
-    assert_eq!(cell("[4 -]").fg, palette.mauve);
-    assert_eq!(cell("[4 -]").bg, palette.surface0);
+    assert_eq!(cell("▾").fg, palette.subtext0);
+    assert_eq!(cell("▾").bg, palette.sidebar_bg);
     for text in [
         "Ship",
         "Check input",

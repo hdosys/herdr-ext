@@ -624,12 +624,6 @@ pub(super) fn tree_key_available(
         && crate::input::resolve_prefix_binding(&bindings.keybinds, key).is_none()
 }
 
-impl WorktreeGroup {
-    fn has_row(&self, agents: usize) -> bool {
-        self.single_parent && (self.count > 1 || agents > 0)
-    }
-}
-
 enum Item<'a> {
     Machine,
     NoAgents,
@@ -646,6 +640,7 @@ enum Item<'a> {
         count: usize,
         folded: bool,
         focused_task: bool,
+        marked_parent: bool,
         tokens: Option<Vec<Vec<crate::ui::ResolvedToken>>>,
     },
     Agent {
@@ -716,6 +711,16 @@ fn rows<'a>(
             .collect();
         let collapsed = endpoint_sidebar::collapsed_groups_for_endpoint(state, &ep.endpoint_id)
             .unwrap_or(&empty);
+        // A preview takes precedence over the live focus, including across
+        // machines. Resolve the checkout once, not once per project heading.
+        let selected_checkout = snapshot.workspaces.iter().find_map(|ws| {
+            let repo = ws.worktree.as_ref()?;
+            let marked = state.selected_workspace_id.map_or_else(
+                || &ep.endpoint_id == state.active_endpoint_id && ws.focused,
+                |target| target.matches(&ep.endpoint_id, &ws.workspace_id),
+            );
+            (repo.is_linked_worktree && marked).then_some(repo.key.as_str())
+        });
         let mut previous_has_agents = false;
         for entry in tree_entries(
             snapshot,
@@ -781,16 +786,23 @@ fn rows<'a>(
                 .folded_agents
                 .get(&ep.endpoint_id)
                 .is_some_and(|set| set.contains(id));
-            let summary = entry.group.filter(|g| g.has_row(agents.len()));
+            let summary = entry.group.filter(|g| g.summary_row);
             let mut status = workspace_status(workspace, &agents);
             if let Some(group) = entry.group.filter(|g| g.folded && summary.is_none()) {
                 if status_priority(group.status) > status_priority(status) {
                     status = group.status;
                 }
             }
-            let focused_task = agents
-                .iter()
-                .any(|agent| agent.pane.is_some_and(|p| p.focused));
+            let focused_task = !folded
+                && agents
+                    .iter()
+                    .any(|agent| agent.pane.is_some_and(|p| p.focused));
+            // A duplicate repository parent is not proof of ownership.
+            let marked_parent = entry.group.is_some_and(|g| g.single_parent)
+                && workspace
+                    .worktree
+                    .as_ref()
+                    .is_some_and(|repo| Some(repo.key.as_str()) == selected_checkout);
             let tokens = (config.spaces.rows != DEFAULT_ROWS.spaces.rows).then(|| {
                 let mut lines =
                     sidebar::workspace_rows(workspace, status, entry.indented, &config.spaces);
@@ -815,7 +827,8 @@ fn rows<'a>(
                     status,
                     count: agents.len(),
                     folded,
-                    focused_task: !folded && focused_task,
+                    focused_task,
+                    marked_parent,
                     tokens,
                 },
             });
@@ -994,12 +1007,22 @@ pub(super) fn render(
         let selected = state.selected_workspace_id;
         let focused_pane = active.and_then(|snapshot| snapshot.focused_pane_id.as_deref());
         let mut workspace = None;
+        let mut project = None;
         let target = rows
             .iter()
             .enumerate()
             .find_map(|(index, row)| {
                 let ws = row.workspace?;
                 let endpoint = &row.endpoint.endpoint_id;
+                if matches!(
+                    row.item,
+                    Item::Workspace {
+                        marked_parent: true,
+                        ..
+                    }
+                ) {
+                    project = Some(index);
+                }
                 if let Some(target) = selected {
                     return (matches!(row.item, Item::Workspace { .. } | Item::Checkout { .. })
                         && target.matches(endpoint, &ws.workspace_id))
@@ -1024,8 +1047,9 @@ pub(super) fn render(
             // When a project moves up, reveal its heading along with the
             // focused task if both fit. A long block still prioritizes the task.
             let mut start = *state.workspace_scroll;
-            if target < start {
-                start = workspace
+            if project.is_some_and(|i| i < start) || target < start {
+                start = project
+                    .or(workspace)
                     .unwrap_or(target)
                     .max((target + 1).saturating_sub(usize::from(body.height)));
             }

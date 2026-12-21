@@ -12,53 +12,46 @@ fn task_mark(status: AgentStatus, config: &ClientShellConfig) -> &'static str {
     }
 }
 
-// The count and sign are one control. Keep the status distinct from the
-// action, and reserve the rightmost cells for the sign even on narrow rows.
+// Keep a generous hit area without painting a button. A task count is only
+// useful when folded; the checkout count belongs beside the Worktrees label.
 fn fold_control(
     buffer: &mut Buffer,
     area: Rect,
-    count: usize,
+    hidden_tasks: Option<usize>,
     folded: bool,
     status: AgentStatus,
     config: &ClientShellConfig,
     bg: Color,
 ) -> Rect {
     let palette = &config.palette;
-    let sign = if folded { '+' } else { '-' };
     let busy = matches!(
         status,
         AgentStatus::Working | AgentStatus::Blocked | AgentStatus::Done
     );
-    let gap = if area.width < 18 { "" } else { " " };
-    let button = format!("[{count}{gap}{sign}]");
-    let mut button = button.as_str();
-    if display_width(button) + 2 * u16::from(busy) > area.width {
-        button = if folded { "[+]" } else { "[-]" };
+    let style = Style::default().fg(readable_color(palette.subtext0, palette, bg));
+    put_right_text(buffer, area, area.y, if folded { "▸" } else { "▾" }, style);
+    let mut width = 1;
+    if let Some(count) = hidden_tasks {
+        let text = count.to_string();
+        let digits = display_width(&text);
+        if digits + 2 + 2 * u16::from(busy) <= area.width {
+            width = digits + 2;
+            put_text(buffer, area.right() - width, area.y, digits, &text, style);
+        }
     }
-    let width = display_width(button).min(area.width);
-    let mut hit = Rect::new(area.right() - width, area.y, width, 1);
-    let fill = if bg == palette.sidebar_bg {
-        palette.surface0
-    } else {
-        bg
-    };
-    let style = Style::default()
-        .fg(readable_color(palette.mauve, palette, fill))
-        .bg(fill);
-    put_text(buffer, hit.x, hit.y, width, button, style);
-    if busy && area.width >= width + 2 {
-        hit.x -= 2;
-        hit.width += 2;
+    if busy && width + 2 <= area.width {
+        width += 2;
         put_text(
             buffer,
-            hit.x,
-            hit.y,
+            area.right() - width,
+            area.y,
             1,
             task_mark(status, config),
             Style::default().fg(task_color(status, palette, bg)),
         );
     }
-    hit
+    let width = width.max(3).min(area.width);
+    Rect::new(area.right() - width, area.y, width, 1)
 }
 
 pub(super) fn chrome(
@@ -313,7 +306,7 @@ impl Row<'_> {
                 let hit = fold_control(
                     buffer,
                     area,
-                    group.count,
+                    None,
                     group.folded,
                     group.status,
                     config,
@@ -321,14 +314,23 @@ impl Row<'_> {
                 );
                 let x = area.x + if area.width >= 20 { 3 } else { 1 };
                 let label_width = hit.x.saturating_sub(x + 1);
-                let style =
-                    Style::default().fg(readable_color(palette.mauve, palette, palette.sidebar_bg));
+                let label = format!("Worktrees {}", group.count);
+                let label = if display_width(&label) <= label_width {
+                    label
+                } else {
+                    format!("WT {}", group.count)
+                };
+                let style = Style::default().fg(readable_color(
+                    palette.subtext0,
+                    palette,
+                    palette.sidebar_bg,
+                ));
                 put_text(
                     buffer,
                     x,
                     y,
                     label_width,
-                    &crate::ui::truncate_end("Worktrees", label_width.into()),
+                    &crate::ui::truncate_end(&label, label_width.into()),
                     style,
                 );
                 // Cached rows also exclude cross-machine drag destinations.
@@ -383,17 +385,18 @@ impl Row<'_> {
                 let width = checkout_width(rect.width, self.indent);
                 let start = x + 2;
                 let text = title.unwrap_or(label);
+                let secondary = Style::default().fg(readable_color(palette.subtext0, palette, bg));
+                let quiet_branch =
+                    title.is_none() && status == AgentStatus::Idle && !selected && !focused;
                 put_text(
                     buffer,
                     start,
                     y,
                     width,
                     &crate::ui::truncate_end(text, width.into()),
-                    style,
+                    if quiet_branch { secondary } else { style },
                 );
                 if title.is_some() {
-                    let secondary =
-                        Style::default().fg(readable_color(palette.subtext0, palette, bg));
                     if !checkout_wraps(text, label, width) {
                         let used = display_width(text);
                         put_text(
@@ -432,6 +435,7 @@ impl Row<'_> {
                 count,
                 folded,
                 focused_task,
+                marked_parent,
                 tokens,
             } => {
                 let (Some(ws), Some(snapshot)) = (self.workspace, ep.snapshot.as_deref()) else {
@@ -447,7 +451,7 @@ impl Row<'_> {
                     sidebar::workspace_selection_background(palette)
                 } else if dragged {
                     palette.surface1
-                } else if focused && !*focused_task {
+                } else if focused && !*focused_task && !*marked_parent {
                     sidebar::workspace_active_background(
                         palette,
                         state.selected_workspace_id.is_some(),
@@ -456,19 +460,21 @@ impl Row<'_> {
                     palette.sidebar_bg
                 };
                 buffer.set_style(rect, Style::default().bg(bg));
-                // Keep one small project cue while the task itself owns the
-                // focus band. Do not join the two rows into one solid block.
-                if focused && *focused_task && state.selected_workspace_id.is_none() {
-                    buffer.set_style(
-                        Rect::new(area.x, y, 1, 1),
-                        Style::default().bg(palette.active_row_bg),
-                    );
+                // Only the actual task or checkout gets the full band.
+                let task_cue = focused && *focused_task && state.selected_workspace_id.is_none();
+                if (task_cue || *marked_parent) && !selected && !dragged {
+                    let cue = if state.selected_workspace_id.is_some() {
+                        sidebar::workspace_selection_background(palette)
+                    } else {
+                        palette.active_row_bg
+                    };
+                    buffer.set_style(Rect::new(area.x, y, 1, 1), Style::default().bg(cue));
                 }
                 let empty = HashSet::new();
                 let groups =
                     endpoint_sidebar::collapsed_groups_for_endpoint(state, &ep.endpoint_id)
                         .unwrap_or(&empty);
-                let group_toggle = entry.group.filter(|g| !g.has_row(*count)).and_then(|_| {
+                let group_toggle = entry.group.filter(|g| !g.summary_row).and_then(|_| {
                     sidebar::render_parent_group_toggle(
                         buffer,
                         rect,
@@ -480,7 +486,7 @@ impl Row<'_> {
                 });
                 let end = rect
                     .right()
-                    .saturating_sub(u16::from(group_toggle.is_some()));
+                    .saturating_sub(if group_toggle.is_some() { 2 } else { 0 });
                 let mut x = area.x + 1;
                 if entry.indented {
                     x = render::put_segment(
@@ -495,6 +501,10 @@ impl Row<'_> {
                         },
                         muted,
                     );
+                    // Align bare branches with their single-agent siblings.
+                    if *count == 0 && end.saturating_sub(x) > 2 {
+                        x += 2;
+                    }
                 }
                 let mut right = end;
                 let busy = matches!(
@@ -503,7 +513,15 @@ impl Row<'_> {
                 );
                 if *count > 0 && end.saturating_sub(x) >= 5 {
                     let controls = Rect::new(x + 2, y, end - x - 2, 1);
-                    let hit = fold_control(buffer, controls, *count, *folded, *status, config, bg);
+                    let hit = fold_control(
+                        buffer,
+                        controls,
+                        folded.then_some(*count),
+                        *folded,
+                        *status,
+                        config,
+                        bg,
+                    );
                     if ep.status == ClientEndpointStatus::Online {
                         hits.agent_folds.push((
                             hit,
@@ -524,7 +542,11 @@ impl Row<'_> {
                     right = end.saturating_sub(2);
                 }
                 let width = right.saturating_sub(x);
-                let quiet = !entry.project_has_agents && !busy && !focused && !selected;
+                let quiet = (!entry.project_has_agents || (entry.indented && *count == 0))
+                    && !busy
+                    && !focused
+                    && !selected
+                    && !*marked_parent;
                 let ink = if quiet {
                     palette.subtext0
                 } else if *status == AgentStatus::Blocked && *count == 0 {

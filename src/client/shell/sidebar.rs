@@ -552,29 +552,21 @@ pub(in crate::client::shell) fn grouped_entries(
         // A shared repository can have several independent parent workspaces.
         // Never pick one of those as the owner of the other parents' children.
         let single_parent = group_members.len() == count + 1;
-        let folded = explicit
-            || expanded
-                .is_some_and(|open| single_parent && count > 1 && !open.contains(&worktree.key));
-        let group = expanded.map(|_| WorktreeGroup {
-            first_index: index,
-            count,
-            folded,
-            status: children
+        // A lone checkout needs no extra row unless the parent has its own
+        // tasks. In that case the two lists have independent disclosures.
+        let summary_row = single_parent
+            && (count > 1
+                || group_members
+                    .iter()
+                    .any(|i| !linked(i) && has_agents(&snapshot.workspaces[*i])));
+        let summary_status = expanded.map(|_| {
+            children
                 .iter()
                 .map(|&i| status(&snapshot.workspaces[i]))
                 .max_by_key(|s| status_priority(*s))
-                .unwrap_or(AgentStatus::Unknown),
-            single_parent,
+                .unwrap_or(AgentStatus::Unknown)
         });
-        for parent in group_members.iter().copied().filter(|i| !linked(i)) {
-            entries.push(WorkspaceEntry {
-                index: parent,
-                group,
-                project_has_agents,
-                ..Default::default()
-            });
-        }
-        if folded {
+        if explicit || expanded.is_some_and(|open| summary_row && !open.contains(&worktree.key)) {
             children.retain(|&i| {
                 let ws = &snapshot.workspaces[i];
                 ws.focused
@@ -584,6 +576,24 @@ pub(in crate::client::shell) fn grouped_entries(
                             status(ws),
                             AgentStatus::Working | AgentStatus::Blocked | AgentStatus::Done
                         ))
+            });
+        }
+        let group = summary_status.map(|status| WorktreeGroup {
+            first_index: index,
+            count,
+            // If all checkouts are active, the first click must collapse
+            // rather than expand an already fully visible group.
+            folded: explicit || children.len() < count,
+            status,
+            single_parent,
+            summary_row,
+        });
+        for parent in group_members.iter().copied().filter(|i| !linked(i)) {
+            entries.push(WorkspaceEntry {
+                index: parent,
+                group,
+                project_has_agents,
+                ..Default::default()
             });
         }
         for (child_index, child) in children.iter().enumerate() {

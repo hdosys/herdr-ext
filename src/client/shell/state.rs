@@ -1015,6 +1015,7 @@ pub(super) struct WorktreeGroup {
     pub(super) folded: bool,
     pub(super) status: crate::api::schema::AgentStatus,
     pub(super) single_parent: bool,
+    pub(super) summary_row: bool,
 }
 
 impl ClientShellState {
