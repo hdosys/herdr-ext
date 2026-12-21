@@ -28,7 +28,9 @@ configuration repository.
   copying personal configuration or launching other configured commands. For
   grouping changes, release an agent between drag and drop, then check the
   server's workspace list and focus. A reused row number can otherwise conceal
-  an unintended move between sections.
+  an unintended move between sections. For disclosures, keep one checkout visible
+  while another folds and change its status during a keyboard preview. Static
+  frames missed an inverted remote click and a selection pushed off screen.
 
 - **Status: proposed. Reuse verified native inputs for small Candidate changes.**
   A width-only change missed the two-minute goal: 11m47s from first observation
@@ -50,9 +52,12 @@ configuration repository.
   test run finished in 64 seconds with the same symptom; the warm run exited normally
   in four seconds. A later Candidate removed its completion stamp after 132s
   but the job reached 258s. `vctip.exe` was still running after the build driver
-  exited. Verify job membership and parentage at that boundary before attributing
-  the delay or changing the toolchain. Keep process containment intact and avoid
-  rebuilding an already verified package just to diagnose the wait.
+  exited. Even with warm inputs, a 145s successful build and a 159s successful
+  focused test reached outer deadlines of 325s and 355s respectively. Record
+  the driver's exit separately from the guard's result. Verify job membership
+  and parentage at that boundary before attributing the delay or changing the
+  toolchain. Keep process containment intact and avoid rebuilding an already
+  verified package just to diagnose the wait.
 
 - **Status: done. Validate the complete native toolchain before a cold build.**
   Restart-feature delivery encountered absent source files, an absent pinned Rust

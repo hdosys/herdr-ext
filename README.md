@@ -92,11 +92,15 @@ The [changelog](https://github.com/hdosys/herdr-ext/blob/master/CHANGELOG.md) re
 
 ### Current development candidate
 
-The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/9e65c3322b771c2d107b11d14b80f9f91cd96466) groups agents and live OpenCode tasks under their workspace by default. On each machine, projects with agents come first, separated by a blank line. The rest form a compact list under `No agents`. Idle agents count, even in folded worktrees. Drag projects within a group to reorder them.
+The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/9e8514535295e11570c87cb5450b8f0f34bbd877) groups agents and live OpenCode tasks under their workspace by default. On each machine, projects with agents come first, separated by a blank line. The rest form a compact list under `No agents` when both groups are present. Idle agents count, even in folded worktrees. Drag projects within a group to reorder them.
 
 In the tree and **Go to**, project headings are bold and task titles use regular text. Your theme supplies blue for running tasks, red for attention, green for unseen completions and neutral text for idle agents. **Go to** keeps its original order, layout and search.
 
-Click `[4 -]` on the right to fold four tasks or `[4 +]` to show them. In `? [4 +]`, the `?` means at least one task needs attention. `✓` marks an unseen completion, `●` means working and `○` means idle. No special font is needed. `Worktrees [5 +]` counts five linked workspaces. Click `Worktrees` to see them all. A single agent without subtasks shares an entry with its branch, for example `Review inputs · fix-login`.
+Click `▾` to fold a list or `▸` to open it. For tasks and worktrees alike, the number before `▸` tells you how many more entries you'll see. Open lists show no count. The status mark describes the whole group: `?` means attention, `✓` an unseen completion, `●` work in progress and `○` an idle agent. No special font is needed.
+
+Click `Worktrees` (`WT` in narrow views) to show all linked workspaces. Even a single checkout gets a separate list when its parent has tasks. If one checkout needs input and stays visible while another is hidden, the summary reads `Worktrees   ? 1 ▸`. A single agent without subtasks shares an entry with its branch, for example `Review inputs · fix-login`.
+
+The tree highlights the selected row and marks its project with a narrow strip on the left, including during keyboard previews. When tasks share a tab heading in the same workspace, the tree shows their distinct activities first and keeps the tab name underneath.
 
 With the default bindings, press `Ctrl+B`, then `w`, and select a workspace with `↑`/`↓`. `Space` toggles its tasks, `t` toggles the parent project's worktrees and `Enter` focuses the selection. `Page Up`, `Page Down`, `Home` and `End` scroll the tree.
 

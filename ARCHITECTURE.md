@@ -220,7 +220,10 @@ and the shared scroll position. `src/client/shell/tree.rs` groups the existing
 agent view by endpoint and workspace, preserving worktree grouping and keeping
 real pane targets in display order. `tree/paint.rs` measures and draws rows with
 the same width budget. Wrapped lines share one hit target. A title, terminal OSC
-label, split destination or custom token is never proof of ancestry.
+label, split destination or custom token is never proof of ancestry. Only visible
+roots that use tab headings compete for a label within a workspace. For repeated
+headings, select the first distinct activity from task, pane or session titles.
+This changes presentation, not pane identity or order.
 
 `sidebar::grouped_entries` supplies the visible workspace order for tree rendering,
 navigation and drag targets. In Tree it determines agent presence from the full
@@ -230,6 +233,16 @@ explicit folds and the endpoint-qualified preview control checkout visibility.
 Neither the section divider nor group summaries take a focus index. A combined
 checkout row retains its workspace identity for navigation and context menus and
 its real pane target for agent focus. Resolve shortcuts before clearing a preview.
+
+`WorktreeGroup` records the number of linked workspaces omitted after visibility
+filtering. Keep it separate from the explicit fold state: focus or preview can
+retain the last child. `tree/paint.rs` uses the same right-aligned disclosure
+for tasks and checkouts. Mouse clicks use the displayed fold state, even when
+mouse-down cancels a remote preview. The selected row owns the highlight; only
+its unique project on that endpoint gets the parent strip. Tree scroll metrics
+record the offset of a visible selection independently of transient mouse hits.
+On regrouping or checkout activity changes, reveal it only if the user hasn't
+scrolled away.
 
 The client cancels a tree drag when membership or catalog order changes. Drop
 slots stay within the source machine and section. A grouped destination starts

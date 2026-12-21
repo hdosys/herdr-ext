@@ -366,36 +366,46 @@ by default. Explicit `[ui]` settings `sidebar_min_width` and `sidebar_max_width`
 still take precedence. The client always leaves room for the terminal.
 
 Project names align on the left. A named OpenCode tab heads its task, with the
-current activity below only when different. The plain three-row agent template
-(`state_icon`, optional `machine`, `workspace`; then `tab`; then `pane`) uses
-this same presentation without repeating the workspace. Other custom agent
-templates keep their formatting. Only real descendants have connecting lines.
+current activity below only when different. When peer tasks in one workspace
+share a tab heading, the tree puts each distinct activity first and keeps the
+tab name underneath. The plain three-row agent template (`state_icon`, optional
+`machine`, `workspace`; then `tab`; then `pane`) uses this presentation without
+repeating the workspace. Other custom agent templates keep their formatting.
+Only real descendants have connecting lines.
 
 The tree and **Go to** use bold project headings and regular-weight task titles.
-The row background shows focus or selection. Task colors come from the theme:
+In the tree, the selected task or checkout gets the full row highlight. A narrow
+strip on the left marks its project when the parent is unambiguous. The strip
+follows keyboard previews across machines. Task colors come from the theme:
 blue for work in progress, red for attention, green for unseen completions and
 neutral text for idle agents. **Go to** keeps its own list, order and search.
 In the tree, `?` flags attention, `✓` marks an unseen completion, `●` (or `◐`
 in symbol mode) means working, `○` means idle and `·` means unknown. No icon
 font is required.
 
-Click `[4 -]` on the right to fold four entries without changing focus, or
-`[4 +]` to expand them. A separate status mark summarizes the agents and tasks
-in the current view. For example, `? [4 +]` means at least one of four folded
-entries needs attention. In workspace navigation (default `Ctrl+B`,
-then `w`), use `↑`/`↓` to select a workspace, `Space` to fold its tasks, `t` on
-a parent to toggle its worktrees, and `Enter` to focus. `Page Up`, `Page Down`,
-`Home` and `End` scroll the tree without changing the selection. Configured
-bindings take precedence. To restore separate
-Spaces and Agents panels, set `layout = "classic"` under `[ui.sidebar]` and reload
-the client configuration. Removing the setting restores the tree.
+Click `▾` to fold a list or `▸` to expand it without switching focus. The number
+before `▸` counts only the entries that opening the list will reveal. Open lists
+and groups with nothing hidden show no number. A separate status mark summarizes
+the whole group. For example, `? 4 ▸` on a task list means four hidden entries
+and a request for input. On a worktree list, `? 1 ▸` can mean one visible checkout
+needs input and one other checkout is hidden.
 
-When a project has multiple linked workspaces and one parent, `Worktrees` counts
-the linked workspaces, not the agents or every Git checkout on disk. Quiet ones
-start grouped. Focus, a navigation preview, ongoing work, requests for input and
-unseen completions remain visible automatically. Click `Worktrees` to show all.
-An explicit collapse keeps the focused or previewed checkout visible and reports
-the group's highest-priority status. In the default and plain three-row tree
+In workspace navigation (default `Ctrl+B`, then `w`), use `↑`/`↓` to select a
+workspace, `Space` to toggle its tasks, `t` on a parent to toggle its worktrees,
+and `Enter` to focus. `Page Up`, `Page Down`, `Home` and `End` scroll the tree
+without changing the selection. Configured bindings take precedence. To restore
+separate Spaces and Agents panels, set `layout = "classic"` under `[ui.sidebar]`
+and reload the client configuration. Removing the setting restores the tree.
+
+For a project with one parent, `Worktrees` (`WT` when space is tight) lists
+linked workspaces, not every Git checkout on disk. A lone checkout shares the
+project heading's arrow unless the parent has tasks of its own. In a separate
+worktree list, quiet checkouts start folded. Ongoing work, requests for input,
+unseen completions, focus and previews keep checkouts visible automatically.
+Click the summary to show all and keep the list open across status changes.
+An explicit collapse keeps the focused or previewed checkout visible. If a
+status change reveals another checkout, a visible selection stays in view
+without reversing a manual scroll. In the default and plain three-row tree
 layouts, a single agent without subtasks shares one entry with its branch.
 The task comes first when available, otherwise the branch appears just once.
 Click either line to focus the pane; right-click on the active machine for workspace
