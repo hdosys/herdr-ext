@@ -20,6 +20,35 @@ fn is_project_task_layout(rows: &[Vec<crate::config::AgentSidebarToken>]) -> boo
         && tab.as_slice() == [Tab] && pane.as_slice() == [Pane])
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TaskLayout {
+    Default,
+    Project,
+    Custom,
+}
+
+impl TaskLayout {
+    fn for_agent(agent: &ClientShellAgent, config: &ClientShellConfig) -> Self {
+        let kind = agent
+            .agent
+            .as_deref()
+            .and_then(crate::detect::parse_agent_label);
+        let rows = config.agents.rows_for_agent(kind);
+        if rows == &DEFAULT_ROWS.agents.rows {
+            Self::Default
+        } else if is_project_task_layout(rows) {
+            Self::Project
+        } else {
+            Self::Custom
+        }
+    }
+
+    fn uses_tab_heading(self, agent: &ClientShellAgent) -> bool {
+        self == Self::Project
+            || (self == Self::Default && agent.agent.as_deref() == Some("opencode"))
+    }
+}
+
 // With only one real agent, a linked checkout needs one target, not a second
 // expandable heading containing the checkout directory again. Arbitrary
 // templates, extra agents and descendant tasks still need their own rows.
@@ -34,12 +63,7 @@ fn inline_worktree<'a>(
         return None;
     }
     let agent = node.pane?;
-    let kind = agent
-        .agent
-        .as_deref()
-        .and_then(crate::detect::parse_agent_label);
-    let rows = config.agents.rows_for_agent(kind);
-    let simple_agent = is_project_task_layout(rows) || rows == &DEFAULT_ROWS.agents.rows;
+    let simple_agent = TaskLayout::for_agent(agent, config) != TaskLayout::Custom;
     let simple_space = config.spaces.rows == DEFAULT_ROWS.spaces.rows
         || matches!(config.spaces.rows.as_slice(), [line] if matches!(line.as_slice(),
             [S::StateIcon, S::Workspace] | [S::StateIcon, S::Workspace, S::GitStatus] | [S::Workspace]));
@@ -813,12 +837,15 @@ fn rows<'a>(
             // its root's tab or a matching title elsewhere is not a duplicate.
             let mut headings = HashMap::new();
             if visible.len() > 1 {
-                for node in visible.iter().filter(|node| node.depth == 0) {
-                    if let Some(tab) = node
-                        .pane
-                        .and_then(|a| tabs.get(a.tab_id.as_str()))
-                        .filter(|t| t.custom_label)
-                    {
+                for agent in visible
+                    .iter()
+                    .filter(|node| node.depth == 0)
+                    .filter_map(|node| node.pane)
+                {
+                    if let Some(tab) = tabs.get(agent.tab_id.as_str()).filter(|t| {
+                        t.custom_label
+                            && TaskLayout::for_agent(agent, config).uses_tab_heading(agent)
+                    }) {
                         *headings.entry(tab.label.trim()).or_insert(0usize) += 1;
                     }
                 }
@@ -835,13 +862,8 @@ fn rows<'a>(
                         .filter(|t| t.custom_label)
                         .map(|t| t.label.trim())
                         .filter(|name| !name.is_empty() && *name != workspace.label);
-                    let kind = agent
-                        .agent
-                        .as_deref()
-                        .and_then(crate::detect::parse_agent_label);
-                    let configured = config.agents.rows_for_agent(kind);
-                    let compact = is_project_task_layout(configured);
-                    if !compact && configured != &DEFAULT_ROWS.agents.rows {
+                    let layout = TaskLayout::for_agent(agent, config);
+                    if layout == TaskLayout::Custom {
                         let mut row = agent_sidebar::configured_agent_row(
                             agent,
                             workspace,
@@ -881,25 +903,24 @@ fn rows<'a>(
                         .or(agent.terminal_title_stripped.as_deref())
                         .unwrap_or(node.target);
                     // A shared tab describes the root, never its launched children.
-                    let task_header = node.depth == 0
-                        && (compact
-                            || (custom.is_none() && agent.agent.as_deref() == Some("opencode")));
+                    let task_header = node.depth == 0 && layout.uses_tab_heading(agent);
                     if let Some(tab) = named_tab.filter(|_| task_header) {
-                        let activity = task
-                            .or(pane_title)
-                            .or(session_title.filter(distinct))
-                            .filter(|text| *text != tab);
-                        if let Some(activity) =
-                            activity.filter(|_| headings.get(tab).is_some_and(|n| *n > 1))
-                        {
+                        let duplicate = headings.get(tab).is_some_and(|n| *n > 1);
+                        let activity = [task, pane_title, session_title.filter(distinct)]
+                            .into_iter()
+                            .flatten()
+                            .find(|text| !duplicate || *text != tab);
+                        if let Some(activity) = activity.filter(|_| duplicate) {
                             detail = Some(tab);
                             activity.to_owned()
                         } else {
-                            detail = activity;
+                            detail = activity.filter(|text| *text != tab);
                             tab.to_owned()
                         }
                     } else if let Some(auto) = tab
-                        .filter(|t| compact && node.depth == 0 && !t.custom_label)
+                        .filter(|t| {
+                            layout == TaskLayout::Project && node.depth == 0 && !t.custom_label
+                        })
                         .map(|t| t.label.trim())
                         .filter(distinct)
                         .filter(|name| *name != label)

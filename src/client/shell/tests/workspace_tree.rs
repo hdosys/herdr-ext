@@ -236,6 +236,40 @@ fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace()
     );
 }
 
+#[test]
+fn duplicate_headings_use_distinct_pane_labels_but_ignore_custom_rows() {
+    let cfg: Config =
+        toml::from_str("[ui.sidebar.agents.rows_by_agent]\ncodex = [['pane']]").unwrap();
+    let mut snap = project();
+    snap.agent_branches.clear();
+    snap.agents.retain(|a| a.pane_id != "pane_3");
+    snap.tabs[0].custom_label = true;
+    snap.tabs[0].label = "Review".into();
+    for agent in &mut snap.agents {
+        agent.title = Some("Review".into());
+    }
+    snap.panes[0].label = Some("API".into());
+    snap.panes[1].label = Some("UI".into());
+    let mut state = shell(&cfg);
+    state.set_snapshot(Box::new(snap.clone()));
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    for (rect, pane) in &state.hits.agents {
+        let title = if pane == "pane_1" { "API" } else { "UI" };
+        assert!(rows[usize::from(rect.y)].starts_with(&format!("   ● {title}")));
+        assert!(rows[usize::from(rect.y + 1)].starts_with("     Review"));
+    }
+    assert_eq!(state.hits.agents.len(), 2);
+
+    snap.agents[0].agent = Some("codex".into());
+    snap.agents[0].title = Some("Run tests".into());
+    snap.agents[1].title = Some("Check API".into());
+    state.set_snapshot(Box::new(snap));
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(rows.iter().any(|row| row.starts_with("   ● Review")));
+    assert!(rows.iter().any(|row| row.starts_with("     Check API")));
+    assert!(rows.iter().any(|row| row.contains("Run tests")));
+}
+
 fn mixed_projects() -> ClientShellSnapshot {
     let mut snap = project();
     snap.agent_branches.clear();
