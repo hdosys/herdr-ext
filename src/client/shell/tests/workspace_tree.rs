@@ -587,6 +587,19 @@ fn menu_mouse(state: &mut ClientShellState, kind: MouseEventKind, rect: Rect) ->
 }
 
 #[test]
+fn project_agent_failure_is_visible_without_enabling_background_toasts() {
+    let mut state = shell(&Config::default());
+    assert!(
+        state.receive_endpoint_error("Could not start opencode in w2:p4. Shell changed.".into())
+    );
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(rows
+        .iter()
+        .any(|row| row.contains("Could not start opencode")));
+    assert!(!rows.iter().any(|row| row.contains("Paste rejected")));
+}
+
+#[test]
 fn project_agent_menu_targets_the_clicked_empty_project_parent_or_checkout() {
     let mut state = shell(&Config::default());
     let mut snap = menu_projects();

@@ -531,8 +531,7 @@ impl App {
         let label = crate::detect::agent_label(pending.kind);
         let event = crate::events::AppEvent::TabAgentStartFailed {
             client_id,
-            title: format!("Could not start {label}"),
-            body: format!("{}: {reason}", pending.pane_id),
+            message: format!("Could not start {label} in {}. {reason}", pending.pane_id),
         };
         if self.event_tx.try_send(event).is_err() {
             tracing::warn!(client_id, "could not deliver new tab agent failure");

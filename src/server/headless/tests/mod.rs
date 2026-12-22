@@ -2042,12 +2042,34 @@ async fn project_agent_tab_focus_and_delayed_failure_stay_with_the_requesting_cl
     let deadline = server.app.tab_auto_start_deadline().unwrap();
     server.app.try_start_tab_auto_start_agents(deadline);
     server.drain_all_internal_events_with_forwarding();
-    let failed = |bytes| {
-        matches!(read_server_message(bytes), ServerMessage::SemanticNotification(n)
-        if n.kind == protocol::SemanticNotificationKind::Custom && n.title.contains("opencode") && n.body.as_deref().is_some_and(|s| s.contains("in time")))
-    };
-    assert!(source.try_iter().any(failed));
-    assert!(!other.try_iter().any(failed));
+    // The test writer drains on a separate thread. A control barrier observes
+    // delivery on both connections, including absence on the other client.
+    for (client_id, receiver) in [(7, source), (8, other)] {
+        assert!(server.send_to_client(
+            client_id,
+            ServerMessage::EndpointControl {
+                kind: "test.launch-barrier".into(),
+                data: String::new(),
+            }
+        ));
+        let mut errors = Vec::new();
+        loop {
+            match read_server_message(receiver.recv_timeout(Duration::from_secs(1)).unwrap()) {
+                ServerMessage::EndpointControl { kind, .. } if kind == "test.launch-barrier" => {
+                    break
+                }
+                ServerMessage::ClientShellError { message } => errors.push(message),
+                _ => {}
+            }
+        }
+        if client_id == 7 {
+            assert!(
+                matches!(&errors[..], [message] if message.contains("opencode") && message.contains("in time"))
+            );
+        } else {
+            assert!(errors.is_empty());
+        }
+    }
     shutdown_test_runtimes(&mut server);
 }
 

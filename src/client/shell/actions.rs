@@ -470,12 +470,12 @@ impl ClientShellState {
     }
 
     pub(crate) fn receive_endpoint_error(&mut self, message: String) -> bool {
-        self.push_endpoint_notice(
-            ClientEndpointNoticeKind::Rejected,
-            "paste_rejected",
-            "Paste rejected",
-            message,
-        )
+        let (code, title) = if message.starts_with("Paste rejected") {
+            ("paste_rejected", "Paste rejected")
+        } else {
+            ("action_failed", "Action failed")
+        };
+        self.push_endpoint_notice(ClientEndpointNoticeKind::Rejected, code, title, message)
     }
 
     pub(crate) fn receive_endpoint_unavailable(&mut self, message: String) -> bool {
