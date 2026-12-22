@@ -1519,6 +1519,14 @@ impl ClientShellState {
                 .find(|(rect, _)| super::contains(*rect, point))
                 .copied();
             match mouse.kind {
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if row_hit.is_some() => {
+                    self.move_context_menu_selection(if mouse.kind == MouseEventKind::ScrollUp {
+                        -1
+                    } else {
+                        1
+                    });
+                    outcome.repaint = true;
+                }
                 MouseEventKind::Moved => {
                     if let (Some((_, index)), Some(ClientShellOverlay::ContextMenu(menu))) =
                         (row_hit, self.overlay.as_mut())

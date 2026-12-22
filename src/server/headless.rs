@@ -2917,7 +2917,7 @@ impl HeadlessServer {
         &mut self,
         msg: api::ApiRequestMessage,
         skip_default_workspace_for_request: bool,
-        client_local: bool,
+        source_client: Option<u64>,
     ) -> bool {
         if self.shutting_down || self.host_shutdown_requested() {
             // During shutdown, respond with server_unavailable.
@@ -3059,7 +3059,7 @@ impl HeadlessServer {
             let deferred_changed = self.app.handle_deferred_worktree_api_request(
                 msg.request,
                 msg.respond_to,
-                client_local,
+                source_client.is_some(),
             );
             return changed | (deferred_changed && !read_only);
         }
@@ -3117,8 +3117,7 @@ impl HeadlessServer {
             }
             response
         } else {
-            self.app
-                .handle_api_request_after_internal_events_drained(msg.request)
+            self.app.handle_api_request_from(msg.request, source_client)
         };
         if let Some(snapshot) = frozen_alt_screen_read {
             if let Ok(mut success) = serde_json::from_str::<api::schema::SuccessResponse>(&response)

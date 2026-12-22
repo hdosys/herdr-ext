@@ -401,6 +401,7 @@ impl ClientShellState {
     ) -> bool {
         let changes_focus = match &method {
             crate::api::schema::Method::WorkspaceFocus(_)
+            | crate::api::schema::Method::TabCreateAgent(_)
             | crate::api::schema::Method::TabFocus(_)
             | crate::api::schema::Method::PaneFocus(_)
             | crate::api::schema::Method::PaneFocusDirection(_) => true,
@@ -628,6 +629,17 @@ impl ClientShellState {
         }
         match pending.kind {
             PendingEndpointKind::Generic => {}
+            PendingEndpointKind::NewAgentTab(target) => {
+                if let Ok(crate::api::schema::ResponseResult::TabCreated { tab, .. }) = &result {
+                    if target.matches(&self.active_endpoint_id, &tab.workspace_id)
+                        && self.navigation_target_valid(&target)
+                    {
+                        if let Some(folds) = self.folded_agents.get_mut(&target.endpoint_id) {
+                            return (folds.remove(&target.workspace_id), Vec::new());
+                        }
+                    }
+                }
+            }
             PendingEndpointKind::PaneLinkResolve { .. } => unreachable!("handled above"),
             PendingEndpointKind::ProductAnnouncementDismiss { version, id } => {
                 return match result {

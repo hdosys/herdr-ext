@@ -244,7 +244,7 @@ pub struct SessionConfig {
     pub startup_per_agent_delay_ms: u32,
 }
 
-/// Client-owned preferences for the existing-pane managed launch shortcut.
+/// Client-owned preferences for managed launches in a pane or a new project tab.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct AgentConfig {

@@ -177,6 +177,12 @@ pub enum AppEvent {
     /// A pane child emitted one or more executable BEL characters.
     /// The host-facing process forwards them to its outer terminal.
     TerminalBell { pane_id: PaneId, count: u16 },
+    /// The tab was created, but its explicit launch could not be submitted.
+    TabAgentStartFailed {
+        client_id: u64,
+        title: String,
+        body: String,
+    },
     /// A pane child emitted a valid OSC 52 clipboard write. The main loop
     /// re-emits it through herdr's own clipboard writer.
     ClipboardWrite { content: Vec<u8> },

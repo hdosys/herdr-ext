@@ -808,6 +808,15 @@ impl ClientShellState {
             return;
         }
 
+        if code == KeyCode::Char('m')
+            && modifiers.is_empty()
+            && self.tree_active()
+            && tree::tree_key_available(&self.config.keybinds, key)
+        {
+            self.open_selected_project_menu(outcome);
+            return;
+        }
+
         if let Some(index) = ('1'..='9').position(|digit| {
             crate::config::terminal_key_matches_combo(
                 key,

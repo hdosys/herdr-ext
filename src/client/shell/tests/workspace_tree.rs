@@ -560,6 +560,228 @@ fn single_checkout_project() -> ClientShellSnapshot {
     snap
 }
 
+fn menu_mouse(state: &mut ClientShellState, kind: MouseEventKind, rect: Rect) -> ClientShellInput {
+    state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+        kind,
+        column: rect.x + 2,
+        row: rect.y,
+        modifiers: KeyModifiers::NONE,
+    })])
+}
+
+#[test]
+fn project_agent_menu_targets_the_clicked_empty_project_parent_or_checkout() {
+    let mut state = shell(&Config::default());
+    let mut snap = single_checkout_project();
+    snap.workspaces[3].branch = Some("worktree/review".into());
+    snap.agents[0].agent_status = AgentStatus::Blocked;
+    state.set_snapshot(Box::new(snap));
+    state.set_endpoint_methods(Some(vec!["tab.create_agent".into()]));
+    state.config.agent.args = vec!["--model".into(), "test/model".into()];
+    for (id, title) in [("docs", "docs"), ("ws_1", "tools"), ("tests", "review")] {
+        state.compose(110, 30).unwrap();
+        let hit = state
+            .hits
+            .workspaces
+            .iter()
+            .find(|h| h.workspace_id == id)
+            .unwrap()
+            .rect;
+        let open = menu_mouse(&mut state, MouseEventKind::Down(MouseButton::Right), hit);
+        assert!(open.repaint && open.actions.is_empty() && open.requests.is_empty());
+        let rows = frame_rows(&state.compose(110, 30).unwrap());
+        let (first, index) = state.hits.context_menu_rows[0];
+        assert_eq!(index, 0);
+        assert!(rows[first.y as usize - 1].contains(&format!(" {title} ")));
+        assert!(rows[first.y as usize].contains("New agent · OpenCode"));
+        let last = state.hits.context_menu_rows.last().unwrap().0;
+        assert!(rows[last.y as usize].contains(if id == "tests" {
+            "Delete worktree checkout..."
+        } else {
+            "Close"
+        }));
+        let start = menu_mouse(&mut state, MouseEventKind::Down(MouseButton::Left), first);
+        let [ClientShellAction::Endpoint {
+            endpoint_id,
+            request,
+            ..
+        }] = &start.actions[..]
+        else {
+            panic!("expected a single endpoint command, not a focus/start sequence");
+        };
+        assert!(endpoint_id.is_local() && state.overlay.is_none() && start.requests.is_empty());
+        assert!(
+            matches!(&request.method, crate::api::schema::Method::TabCreateAgent(p)
+            if p.workspace_id == id && p.kind == "opencode" && p.args == ["--model", "test/model"])
+        );
+        let release = menu_mouse(&mut state, MouseEventKind::Up(MouseButton::Left), first);
+        assert!(release.actions.is_empty() && release.requests.is_empty());
+    }
+}
+
+#[test]
+fn project_agent_menu_keyboard_scrolling_escape_and_custom_bindings() {
+    let mut state = shell(&Config::default());
+    state.set_snapshot(Box::new(single_checkout_project()));
+    state.set_endpoint_methods(Some(vec!["tab.create_agent".into()]));
+    state.config.agent.kind = "codex".into();
+    state.compose(110, 30).unwrap();
+    for key in [b"\x02".as_slice(), b"w", b"m"] {
+        assert!(state.handle_input_bytes(key).actions.is_empty());
+    }
+    let rows = frame_rows(&state.compose(110, 5).unwrap());
+    assert!(rows.iter().any(|row| row.contains("New agent · codex")));
+    let first = state.hits.context_menu_rows[0].0;
+    for _ in 0..5 {
+        let wheel = menu_mouse(&mut state, MouseEventKind::ScrollDown, first);
+        assert!(wheel.repaint && wheel.actions.is_empty());
+        state.compose(110, 5).unwrap();
+    }
+    assert_eq!(state.hits.context_menu_rows.last().unwrap().1, 5);
+    assert_eq!(state.hits.context_menu_rows[0].1, 3);
+    let cancel = state.handle_input_bytes(b"\x1b");
+    assert!(cancel.actions.is_empty() && state.overlay.is_none());
+    state.config.mouse_capture = false;
+    state.compose(110, 30).unwrap();
+    for key in [b"t".as_slice(), b"\x1b[B", b"m", b"\x1b[B", b"\x1b[A"] {
+        state.handle_input_bytes(key);
+    }
+    let launch = state.handle_input_bytes(b"\r");
+    assert!(
+        matches!(launch.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+        if matches!(&request.method, crate::api::schema::Method::TabCreateAgent(p) if p.workspace_id == "tests" && p.kind == "codex"))
+    );
+
+    let mut bound = shell(&toml::from_str("[keys]\nnavigate_pane_down = 'm'").unwrap());
+    bound.set_endpoint_methods(Some(vec![
+        "tab.create_agent".into(),
+        "pane.focus_direction".into(),
+    ]));
+    bound.compose(110, 30).unwrap();
+    bound.handle_input_bytes(b"\x02");
+    bound.handle_input_bytes(b"w");
+    let moved = bound.handle_input_bytes(b"m");
+    assert!(bound.overlay.is_none());
+    assert!(
+        matches!(moved.actions.as_slice(), [ClientShellAction::Endpoint {request, ..}]
+        if matches!(request.method, crate::api::schema::Method::PaneFocusDirection(_)))
+    );
+}
+
+#[test]
+fn project_agent_menu_does_not_guess_capabilities_or_retarget_a_stale_request() {
+    let mut state = shell(&Config::default());
+    for methods in [None, Some(vec!["tab.create".into(), "agent.start".into()])] {
+        state.set_endpoint_methods(methods);
+        state.open_workspace_context_menu("ws_1".into(), 1, 2);
+        let Some(ClientShellOverlay::ContextMenu(menu)) = &state.overlay else {
+            panic!("workspace menu")
+        };
+        let items = menu.items();
+        assert_eq!(items[0].action, ClientContextMenuAction::Rename);
+        assert_eq!(items[1].action, ClientContextMenuAction::Close);
+        assert!(items
+            .iter()
+            .all(|i| i.action != ClientContextMenuAction::NewAgent));
+    }
+    for change in ["config", "capability", "generation", "boot", "removed"] {
+        let mut state = shell(&Config::default());
+        state.set_snapshot(Box::new(mixed_projects()));
+        state.set_endpoint_methods(Some(vec!["tab.create_agent".into()]));
+        state.open_workspace_context_menu("docs".into(), 1, 2);
+        let mut snap = mixed_projects();
+        snap.revision += 1;
+        match change {
+            "config" => state.config.agent.args.push("--changed".into()),
+            "capability" => state.set_endpoint_methods(None),
+            "generation" => state.set_endpoint_snapshot_for_generation(
+                &ClientEndpointId::Local,
+                17,
+                Box::new(snap),
+            ),
+            "boot" => {
+                snap.boot_id = "new-server".into();
+                state.set_snapshot(Box::new(snap));
+            }
+            _ => {
+                snap.workspaces.retain(|ws| ws.workspace_id != "docs");
+                state.set_snapshot(Box::new(snap));
+            }
+        }
+        let mut outcome = ClientShellInput::default();
+        state.activate_context_menu_item(0, &mut outcome);
+        assert!(
+            outcome.actions.is_empty() && outcome.requests.is_empty(),
+            "{change}"
+        );
+        assert!(state.pending_requests.is_empty());
+    }
+}
+
+#[test]
+fn project_agent_menu_only_uses_the_active_machine_and_reveals_its_confirmed_tab() {
+    use crate::api::schema::{ResponseResult, TabInfo};
+    let mut state = shell(&Config::default());
+    let mut remote = local_endpoint();
+    remote.endpoint_id = ClientEndpointId::Ssh(
+        crate::client::endpoint::ProfileId::parse("0123456789abcdef0123456789abcdef").unwrap(),
+    );
+    let id = remote.endpoint_id.clone();
+    state.endpoints.push(remote);
+    let mut snap = project();
+    snap.boot_id = "remote".into();
+    state.set_endpoint_snapshot(&id, Box::new(snap));
+    state.set_endpoint_methods_for(&id, Some(vec!["tab.create_agent".into()]));
+    state.compose(110, 30).unwrap();
+    for key in [b"\x02".as_slice(), b"w", b"\x1b[B", b"m"] {
+        assert!(state.handle_input_bytes(key).actions.is_empty());
+    }
+    assert_eq!(
+        state.navigate_workspace_id,
+        state.navigation_target(&id, "ws_1")
+    );
+    assert!(state.overlay.is_none());
+    state.handle_input_bytes(b"\x1b");
+    assert!(state.activate_endpoint_projection(&id));
+    for endpoint in [ClientEndpointId::Local, id.clone()] {
+        state.toggle_agent_fold(endpoint, "ws_1".into());
+    }
+    state.open_workspace_context_menu("ws_1".into(), 1, 2);
+    let launch = state.handle_input_bytes(b"\r");
+    let [ClientShellAction::Endpoint {
+        endpoint_id,
+        boot_id,
+        request,
+    }] = &launch.actions[..]
+    else {
+        panic!("expected a remote tab request")
+    };
+    assert_eq!(endpoint_id, &id);
+    assert_eq!(boot_id, "remote");
+    assert!(state.folded_agents[&id].contains("ws_1"));
+    let ResponseResult::PaneInfo { mut pane } = pane_scroll_result(0, 0, 20) else {
+        unreachable!()
+    };
+    pane.tab_id = "new_tab".into();
+    pane.pane_id = "new_root".into();
+    let created = ResponseResult::TabCreated {
+        tab: TabInfo {
+            tab_id: pane.tab_id.clone(),
+            workspace_id: pane.workspace_id.clone(),
+            number: 2,
+            label: "2".into(),
+            focused: true,
+            pane_count: 1,
+            agent_status: AgentStatus::Unknown,
+        },
+        root_pane: pane,
+    };
+    let (paint, follow_up) = state.handle_endpoint_result(boot_id, &request.id, Ok(created));
+    assert!(paint && follow_up.is_empty());
+    assert!(!state.folded_agents[&id].contains("ws_1"));
+    assert!(state.folded_agents[&ClientEndpointId::Local].contains("ws_1"));
+}
+
 #[test]
 fn right_controls_stay_aligned_when_the_scrollbar_appears() {
     let mut state = shell(&Config::default());

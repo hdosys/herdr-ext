@@ -41,6 +41,7 @@ const CLIENT_SHELL_METHODS: &[&str] = &[
     "server.reload_config",
     "tab.close",
     "tab.create",
+    "tab.create_agent",
     "tab.focus",
     "tab.move",
     "tab.rename",

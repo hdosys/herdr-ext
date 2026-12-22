@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use crate::api::schema::{
-    EventData, EventEnvelope, EventKind, ResponseResult, TabCreateParams, TabListParams,
-    TabMoveParams, TabRenameParams, TabTarget,
+    EventData, EventEnvelope, EventKind, ResponseResult, TabCreateAgentParams, TabCreateParams,
+    TabListParams, TabMoveParams, TabRenameParams, TabTarget,
 };
 use crate::app::{App, Mode};
 
@@ -45,6 +45,46 @@ impl App {
     }
 
     pub(super) fn handle_tab_create(&mut self, id: String, params: TabCreateParams) -> String {
+        self.create_tab_for_request(id, params, None)
+    }
+
+    pub(super) fn handle_tab_create_agent(
+        &mut self,
+        id: String,
+        params: TabCreateAgentParams,
+        source_client: Option<u64>,
+    ) -> String {
+        let TabCreateAgentParams {
+            workspace_id,
+            kind,
+            args,
+        } = params;
+        // Validate the client's preference before allocating a tab. Never let
+        // startup flags supplied by a client override the managed endpoint.
+        let preference = crate::config::AgentConfig { kind, args };
+        let (kind, args) = match preference.launch() {
+            Ok(launch) => launch,
+            Err(message) => return encode_error(id, "agent_config_invalid", message),
+        };
+        self.create_tab_for_request(
+            id,
+            TabCreateParams {
+                workspace_id: Some(workspace_id),
+                cwd: None,
+                label: None,
+                focus: true,
+                env: Default::default(),
+            },
+            Some((kind, args, source_client)),
+        )
+    }
+
+    fn create_tab_for_request(
+        &mut self,
+        id: String,
+        params: TabCreateParams,
+        launch: Option<(crate::detect::Agent, Vec<String>, Option<u64>)>,
+    ) -> String {
         let TabCreateParams {
             workspace_id,
             cwd,
@@ -56,15 +96,26 @@ impl App {
             let Some(ws_idx) = self.parse_workspace_id(&workspace_id) else {
                 return workspace_not_found(id, &workspace_id);
             };
+            // A project action must not resolve an obsolete ID as a list index.
+            if launch.is_some() && self.state.workspaces[ws_idx].id != workspace_id {
+                return workspace_not_found(id, &workspace_id);
+            }
             ws_idx
         } else if let Some(active) = self.state.active {
             active
         } else {
             return encode_error(id, "workspace_not_found", "no active workspace");
         };
-        let cwd = cwd.map(PathBuf::from).unwrap_or_else(|| {
-            self.resolve_new_terminal_cwd(self.focused_pane_cwd_in_workspace(ws_idx))
-        });
+        let cwd = if launch.is_some() {
+            match self.project_agent_cwd(ws_idx) {
+                Ok(path) => path,
+                Err((code, message)) => return encode_error(id, code, message),
+            }
+        } else {
+            cwd.map(PathBuf::from).unwrap_or_else(|| {
+                self.resolve_new_terminal_cwd(self.focused_pane_cwd_in_workspace(ws_idx))
+            })
+        };
         let (rows, cols) = self.state.new_pane_size(crate::ui::NewPanePlacement::Alone);
         let default_shell = self.state.default_shell.clone();
         let scrollback_limit_bytes = self.state.pane_scrollback_limit_bytes;
@@ -93,6 +144,17 @@ impl App {
             });
         match result {
             Ok((tab_idx, terminal, runtime)) => {
+                let launch = launch.map(|(kind, args, source_client)| {
+                    runtime.reserve_project_launch();
+                    (
+                        kind,
+                        crate::app::ProjectAgentLaunch {
+                            terminal_id: terminal.id.clone(),
+                            args,
+                            source_client,
+                        },
+                    )
+                });
                 self.terminal_runtimes.insert(terminal.id.clone(), runtime);
                 self.state.terminals.insert(terminal.id.clone(), terminal);
                 self.state.remove_alias_shadowed_by_new_pane(
@@ -117,7 +179,13 @@ impl App {
                     self.state.switch_workspace_tab(ws_idx, tab_idx);
                     self.state.mode = Mode::Terminal;
                 }
-                self.queue_tab_auto_start_agent(ws_idx, tab_idx);
+                // Explicit and automatic launches are mutually exclusive. Both
+                // use the same readiness checks and server-side name allocator.
+                if let Some((kind, explicit)) = launch {
+                    self.queue_tab_agent(ws_idx, tab_idx, kind, Some(explicit));
+                } else {
+                    self.queue_tab_auto_start_agent(ws_idx, tab_idx);
+                }
                 self.schedule_session_save();
                 self.emit_tab_created_events(ws_idx, tab_idx);
                 encode_success(
@@ -430,6 +498,130 @@ mod tests {
                     && tabs[2].tab_id == moved_id
             )
         }));
+    }
+
+    #[tokio::test]
+    async fn project_agent_tab_validates_before_creation_and_uses_the_selected_checkout() {
+        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &Config::default(),
+            crate::app::AppPolicy::TEST,
+            None,
+            rx,
+            crate::api::EventHub::default(),
+        );
+        app.state.default_shell = exiting_test_command().into();
+        app.state.shell_mode = ShellModeConfig::NonLogin;
+        app.state.new_terminal_cwd = crate::config::NewTerminalCwdConfig::Home;
+        app.state.workspaces = vec![Workspace::test_new("active"), Workspace::test_new("target")];
+        app.state.ensure_test_terminals();
+        app.state.active = Some(0);
+        let workspace_id = app.public_workspace_id(1);
+        let params = TabCreateAgentParams {
+            workspace_id: workspace_id.clone(),
+            kind: "opencode".into(),
+            args: vec!["--model".into(), "test/model".into()],
+        };
+        for invalid in [
+            TabCreateAgentParams {
+                workspace_id: "2".into(),
+                ..params.clone()
+            },
+            TabCreateAgentParams {
+                workspace_id: "gone".into(),
+                ..params.clone()
+            },
+            TabCreateAgentParams {
+                kind: "unsupported".into(),
+                ..params.clone()
+            },
+            TabCreateAgentParams {
+                args: vec!["--port=1".into()],
+                ..params.clone()
+            },
+            TabCreateAgentParams {
+                args: vec!["bad\narg".into()],
+                ..params.clone()
+            },
+        ] {
+            let response = app.handle_tab_create_agent("rejected".into(), invalid, None);
+            assert!(
+                serde_json::from_str::<crate::api::schema::ErrorResponse>(&response).is_ok(),
+                "{response}"
+            );
+        }
+        let checkout = std::env::temp_dir();
+        let target = &app.state.workspaces[1];
+        let target_terminal = target
+            .terminal_id(target.tabs[0].root_pane)
+            .unwrap()
+            .clone();
+        let project_path = std::env::current_dir().unwrap();
+        app.state.terminals.get_mut(&target_terminal).unwrap().cwd = project_path.clone();
+        assert_eq!(app.project_agent_cwd(1).unwrap(), project_path);
+        let space = crate::workspace::WorktreeSpaceMembership {
+            key: "repo".into(),
+            label: "test".into(),
+            repo_root: project_path,
+            checkout_path: checkout.clone(),
+            is_linked_worktree: true,
+        };
+        app.state.workspaces[1].worktree_space = Some(space.clone());
+        app.pending_restored_worktree_spaces
+            .push((workspace_id.clone(), space));
+        assert_eq!(
+            app.project_agent_cwd(1).unwrap_err().0,
+            "worktree_operation_in_progress"
+        );
+        app.pending_restored_worktree_spaces.clear();
+        app.pending_api_worktree_removes
+            .insert(workspace_id.clone(), 42);
+        assert_eq!(
+            app.project_agent_cwd(1).unwrap_err().0,
+            "worktree_operation_in_progress"
+        );
+        app.pending_api_worktree_removes.clear();
+        assert_eq!(app.state.active, Some(0));
+        assert_eq!(app.state.terminals.len(), 2);
+        assert!(app.pending_tab_auto_start_agents.is_empty());
+
+        app.tab_auto_start_agent = Some(crate::detect::Agent::Codex);
+        let response = app.handle_tab_create_agent("new".into(), params, Some(7));
+        let success: SuccessResponse = serde_json::from_str(&response).unwrap();
+        let ResponseResult::TabCreated { tab, root_pane } = success.result else {
+            panic!("expected a new tab")
+        };
+        assert_eq!(app.state.active, Some(1));
+        assert_eq!(app.state.workspaces[0].tabs.len(), 1);
+        assert_eq!(app.state.workspaces[1].tabs.len(), 2);
+        assert_eq!(tab.workspace_id, workspace_id);
+        assert!(tab.focused && root_pane.focused);
+        let created = &app.state.workspaces[1].tabs[1];
+        let terminal_id = created.terminal_id(created.root_pane).unwrap();
+        assert_ne!(terminal_id, &target_terminal);
+        assert_eq!(
+            crate::worktree::canonical_or_original(&app.state.terminals[terminal_id].cwd),
+            crate::worktree::canonical_or_original(&checkout)
+        );
+        let [pending] = &app.pending_tab_auto_start_agents[..] else {
+            panic!("expected only the explicitly requested launch")
+        };
+        assert_eq!(pending.pane_id, root_pane.pane_id);
+        assert_eq!(pending.kind, crate::detect::Agent::OpenCode);
+        let launch = pending.explicit.as_ref().unwrap();
+        assert_eq!(&launch.terminal_id, terminal_id);
+        assert_eq!(
+            launch
+                .args
+                .iter()
+                .filter(|a| a.as_str() == "--port=0")
+                .count(),
+            1
+        );
+        assert!(launch
+            .args
+            .ends_with(&["--model".into(), "test/model".into()]));
+        shutdown_test_runtimes(&mut app);
     }
 
     #[tokio::test]

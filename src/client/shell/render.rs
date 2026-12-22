@@ -169,6 +169,9 @@ pub(super) fn render_mode_bar(
                             ),
                         )
                     };
+                    if available(KeyCode::Char('m')) {
+                        segments.extend([("m".to_owned(), key), (" menu  ".to_owned(), base)]);
+                    }
                     if available(KeyCode::Char(' ')) {
                         segments.extend([("space".to_owned(), key), (" fold  ".to_owned(), base)]);
                     }

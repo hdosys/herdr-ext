@@ -70,7 +70,7 @@ fn inline_worktree<'a>(
     (simple_agent && simple_space).then_some(agent)
 }
 
-fn checkout_label(ws: &ClientShellWorkspace) -> &str {
+pub(super) fn checkout_label(ws: &ClientShellWorkspace) -> &str {
     ws.branch
         .as_deref()
         .map(|branch| branch.strip_prefix("worktree/").unwrap_or(branch))

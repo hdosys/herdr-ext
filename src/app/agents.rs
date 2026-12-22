@@ -251,6 +251,16 @@ impl App {
         let Some(kind) = self.tab_auto_start_agent else {
             return;
         };
+        self.queue_tab_agent(ws_idx, tab_idx, kind, None);
+    }
+
+    pub(super) fn queue_tab_agent(
+        &mut self,
+        ws_idx: usize,
+        tab_idx: usize,
+        kind: crate::detect::Agent,
+        explicit: Option<super::ProjectAgentLaunch>,
+    ) {
         let label = crate::detect::agent_label(kind);
         let Some(root_pane) = self
             .state
@@ -282,6 +292,7 @@ impl App {
         self.pending_tab_auto_start_agents
             .push(PendingTabAutoStartAgent {
                 kind,
+                explicit,
                 pane_id,
                 deadline: Instant::now() + DEFAULT_AGENT_START_TIMEOUT,
             });
@@ -337,15 +348,16 @@ impl App {
     ) -> bool {
         let mut changed = false;
         let pending_agents = std::mem::take(&mut self.pending_tab_auto_start_agents);
-        for PendingTabAutoStartAgent {
-            kind,
-            pane_id,
-            deadline,
-        } in pending_agents
-        {
+        for pending in pending_agents {
+            let kind = pending.kind;
+            let pane_id = &pending.pane_id;
             let label = crate::detect::agent_label(kind);
 
-            if now >= deadline {
+            if now >= pending.deadline {
+                self.report_tab_agent_failure(
+                    &pending,
+                    "The new shell did not become ready in time.",
+                );
                 tracing::warn!(
                     agent = label,
                     pane_id,
@@ -354,8 +366,9 @@ impl App {
                 continue;
             }
 
-            let Some((ws_idx, internal_pane_id)) = self.parse_current_public_pane_id(&pane_id)
+            let Some((ws_idx, internal_pane_id)) = self.parse_current_public_pane_id(pane_id)
             else {
+                self.report_tab_agent_failure(&pending, "The new pane is no longer available.");
                 tracing::warn!(
                     agent = label,
                     pane_id,
@@ -370,6 +383,7 @@ impl App {
                 .and_then(|workspace| workspace.terminal_id(internal_pane_id))
                 .cloned()
             else {
+                self.report_tab_agent_failure(&pending, "The new pane no longer has a terminal.");
                 tracing::warn!(
                     agent = label,
                     pane_id,
@@ -378,6 +392,7 @@ impl App {
                 continue;
             };
             let Some(runtime) = self.terminal_runtimes.get(&terminal_id) else {
+                self.report_tab_agent_failure(&pending, "The new terminal is no longer running.");
                 tracing::warn!(
                     agent = label,
                     pane_id,
@@ -395,28 +410,29 @@ impl App {
                     terminal.is_agent_terminal() || terminal.managed_agent_kind().is_some()
                 })
             {
+                self.report_tab_agent_failure(
+                    &pending,
+                    "The new terminal is unavailable or already occupied.",
+                );
                 continue;
             }
-            let Some(shell_name) = available_shell_name(runtime) else {
-                self.pending_tab_auto_start_agents
-                    .push(PendingTabAutoStartAgent {
-                        kind,
-                        pane_id,
-                        deadline,
-                    });
-                continue;
-            };
-            if !crate::platform::initial_pane_shell_ready_for_input(
-                &shell_name,
-                runtime.content_seq() > 0,
-                runtime.has_reported_cwd(),
-            ) {
-                self.pending_tab_auto_start_agents
-                    .push(PendingTabAutoStartAgent {
-                        kind,
-                        pane_id,
-                        deadline,
-                    });
+            if let Some(launch) = &pending.explicit {
+                if launch.terminal_id != terminal_id || !runtime.project_launch_reserved() {
+                    self.report_tab_agent_failure(
+                        &pending,
+                        "The new shell has already been used or replaced.",
+                    );
+                    continue;
+                }
+            }
+            if !available_shell_name(runtime).is_some_and(|shell_name| {
+                crate::platform::initial_pane_shell_ready_for_input(
+                    &shell_name,
+                    runtime.content_seq() > 0,
+                    runtime.has_reported_cwd(),
+                )
+            }) {
+                self.pending_tab_auto_start_agents.push(pending);
                 continue;
             }
 
@@ -432,8 +448,12 @@ impl App {
             let params = AgentStartParams {
                 name,
                 kind: label.to_string(),
-                pane_id,
-                args: Vec::new(),
+                pane_id: pane_id.clone(),
+                args: pending
+                    .explicit
+                    .as_ref()
+                    .map(|launch| launch.args.clone())
+                    .unwrap_or_default(),
                 timeout_ms: None,
             };
 
@@ -451,19 +471,15 @@ impl App {
                     tracing::info!(agent = label, pane_id = %agent.pane_id, "started configured agent in new tab");
                     changed = true;
                 }
-                Err(AgentStartError::ShellBusy(pane_id)) => {
+                Err(AgentStartError::ShellBusy(_)) => {
                     // The shell can start a child between the readiness probe
                     // and managed launch. No input was sent: retain this request
                     // under its original deadline, just as for the first probe.
-                    self.pending_tab_auto_start_agents
-                        .push(PendingTabAutoStartAgent {
-                            kind,
-                            pane_id,
-                            deadline,
-                        });
+                    self.pending_tab_auto_start_agents.push(pending);
                 }
                 Err(err) => {
                     let error = self.agent_start_error_body(err);
+                    self.report_tab_agent_failure(&pending, &error.message);
                     tracing::warn!(
                         agent = label,
                         code = error.code,
@@ -474,6 +490,25 @@ impl App {
             }
         }
         changed
+    }
+
+    fn report_tab_agent_failure(&self, pending: &PendingTabAutoStartAgent, reason: &str) {
+        let Some(client_id) = pending
+            .explicit
+            .as_ref()
+            .and_then(|launch| launch.source_client)
+        else {
+            return;
+        };
+        let label = crate::detect::agent_label(pending.kind);
+        let event = crate::events::AppEvent::TabAgentStartFailed {
+            client_id,
+            title: format!("Could not start {label}"),
+            body: format!("{}: {reason}", pending.pane_id),
+        };
+        if self.event_tx.try_send(event).is_err() {
+            tracing::warn!(client_id, "could not deliver new tab agent failure");
+        }
     }
 
     pub(super) fn start_agent(
@@ -968,6 +1003,89 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn project_agent_start_waits_for_the_original_untouched_shell_and_survives_reload() {
+        use crate::terminal::TerminalRuntime;
+        for action in ["ready", "input", "paste", "replace", "timeout"] {
+            let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let config = crate::config::Config::default();
+            let mut app = super::App::new(
+                &config,
+                crate::app::AppPolicy::TEST,
+                None,
+                rx,
+                crate::api::EventHub::default(),
+            );
+            let ws = crate::workspace::Workspace::test_new("target");
+            let terminal_id = ws.terminal_id(ws.tabs[0].root_pane).unwrap().clone();
+            app.state.workspaces = vec![ws];
+            app.state.active = Some(0);
+            app.state.ensure_test_terminals();
+            let (runtime, mut input) = TerminalRuntime::test_with_channel(80, 24);
+            runtime.reserve_project_launch();
+            app.terminal_runtimes.insert(terminal_id.clone(), runtime);
+            app.queue_tab_agent(
+                0,
+                0,
+                crate::detect::Agent::Codex,
+                Some(crate::app::ProjectAgentLaunch {
+                    terminal_id: terminal_id.clone(),
+                    args: vec!["--model".into(), "review".into()],
+                    source_client: Some(7),
+                }),
+            );
+            app.tab_auto_start_agent = Some(crate::detect::Agent::OpenCode);
+            app.queue_tab_auto_start_agent(0, 0);
+            app.apply_live_config(&config, &[], &[], false);
+            assert_eq!(app.pending_tab_auto_start_agents.len(), 1);
+            assert!(input.try_recv().is_err());
+            let runtime = app.terminal_runtimes.get(&terminal_id).unwrap();
+            match action {
+                "input" => runtime
+                    .try_send_bytes(bytes::Bytes::from_static(b"draft"))
+                    .unwrap(),
+                "paste" => runtime.try_send_paste("draft".into()).unwrap(),
+                "replace" => {
+                    let (other, rx) = TerminalRuntime::test_with_channel(80, 24);
+                    app.terminal_runtimes.insert(terminal_id.clone(), other);
+                    input = rx;
+                }
+                _ => {}
+            }
+            if matches!(action, "input" | "paste") {
+                assert_eq!(input.try_recv().unwrap().as_ref(), b"draft");
+            }
+            app.terminal_runtimes
+                .get(&terminal_id)
+                .unwrap()
+                .test_process_pty_bytes(b"$ ");
+            let now = if action == "timeout" {
+                app.tab_auto_start_deadline().unwrap()
+            } else {
+                Instant::now()
+            };
+            assert_eq!(app.try_start_tab_auto_start_agents(now), action == "ready");
+            assert!(app.pending_tab_auto_start_agents.is_empty());
+            if action == "ready" {
+                let bytes = input.try_recv().unwrap();
+                let command = std::str::from_utf8(&bytes).unwrap();
+                assert!(
+                    command.contains("codex")
+                        && command.contains("--model")
+                        && command.contains("review")
+                );
+                assert!(app.event_rx.try_recv().is_err());
+            } else {
+                assert!(matches!(
+                    app.event_rx.try_recv(),
+                    Ok(crate::events::AppEvent::TabAgentStartFailed { client_id: 7, .. })
+                ));
+            }
+            assert!(!app.try_start_tab_auto_start_agents(now));
+            assert!(input.try_recv().is_err());
+        }
+    }
+
+    #[tokio::test]
     async fn new_tab_agent_auto_start_reuses_managed_launch_for_each_root() {
         let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = super::super::App::new(
@@ -1070,6 +1188,7 @@ mod tests {
         app.pending_tab_auto_start_agents
             .push(super::PendingTabAutoStartAgent {
                 kind: crate::detect::Agent::OpenCode,
+                explicit: None,
                 pane_id: app.public_pane_id(0, first_root).unwrap(),
                 deadline: Instant::now() + super::DEFAULT_AGENT_START_TIMEOUT,
             });

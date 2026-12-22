@@ -1,50 +1,45 @@
 use super::*;
 
 impl ClientContextMenuOverlay {
-    pub(super) fn items(&self) -> Vec<ClientContextMenuItem> {
+    pub(super) fn items(&self) -> Vec<ClientContextMenuItem<'_>> {
         use ClientContextMenuAction as Action;
 
         let item = |label, action| ClientContextMenuItem { label, action };
         match &self.target {
-            ClientContextMenuTarget::Workspace { is_git: false, .. } => {
-                vec![item("Rename", Action::Rename), item("Close", Action::Close)]
-            }
             ClientContextMenuTarget::Workspace {
-                is_linked_worktree: false,
-                has_worktree_children: false,
-                ..
-            } => vec![
-                item("Rename", Action::Rename),
-                item("Close", Action::Close),
-                item("New worktree", Action::NewWorktree),
-                item("Open worktree...", Action::OpenWorktree),
-            ],
-            ClientContextMenuTarget::Workspace {
-                is_linked_worktree: true,
-                ..
-            } => vec![
-                item("Rename", Action::Rename),
-                item("Close", Action::Close),
-                item("Delete worktree checkout...", Action::RemoveWorktree),
-            ],
-            ClientContextMenuTarget::Workspace {
-                has_worktree_children: true,
+                agent,
+                is_git,
+                is_linked_worktree,
+                has_worktree_children,
                 close_group,
                 collapsed,
                 ..
-            } => vec![
-                item("Rename", Action::Rename),
-                item(
-                    if *close_group { "Close group" } else { "Close" },
-                    Action::Close,
-                ),
-                item("New worktree", Action::NewWorktree),
-                item("Open worktree...", Action::OpenWorktree),
-                item(
-                    if *collapsed { "Expand" } else { "Collapse" },
-                    Action::ToggleGroup,
-                ),
-            ],
+            } => {
+                let mut items = Vec::with_capacity(6);
+                if let Some(agent) = agent {
+                    items.push(item(agent.label.as_str(), Action::NewAgent));
+                }
+                items.push(item("Rename", Action::Rename));
+                let close = if *close_group { "Close group" } else { "Close" };
+                if *is_git && !*is_linked_worktree {
+                    items.push(item("New worktree", Action::NewWorktree));
+                    items.push(item("Open worktree...", Action::OpenWorktree));
+                    if *has_worktree_children {
+                        items.push(item(
+                            if *collapsed { "Expand" } else { "Collapse" },
+                            Action::ToggleGroup,
+                        ));
+                    }
+                }
+                // Preserve the original action positions until the server advertises
+                // the new command. Keep destructive actions last in the new menu.
+                let close_index = if agent.is_some() { items.len() } else { 1 };
+                items.insert(close_index, item(close, Action::Close));
+                if *is_linked_worktree {
+                    items.push(item("Delete worktree checkout...", Action::RemoveWorktree));
+                }
+                items
+            }
             ClientContextMenuTarget::Tab { .. } => vec![
                 item("New tab", Action::NewTab),
                 item("Rename", Action::Rename),
@@ -84,6 +79,31 @@ impl ClientContextMenuOverlay {
 }
 
 impl ClientShellState {
+    fn project_agent_available(&self) -> bool {
+        self.endpoints
+            .iter()
+            .find(|ep| ep.endpoint_id == self.active_endpoint_id)
+            .and_then(|ep| ep.methods.as_ref())
+            .is_some_and(|methods| methods.contains("tab.create_agent"))
+    }
+
+    pub(super) fn open_selected_project_menu(&mut self, outcome: &mut ClientShellInput) {
+        let Some(target) = self.navigate_workspace_id.as_ref().filter(|target| {
+            target.endpoint_id == self.active_endpoint_id && self.navigation_target_valid(target)
+        }) else {
+            return;
+        };
+        let body = self.hits.workspace_body;
+        let y = self
+            .hits
+            .workspaces
+            .iter()
+            .find(|hit| target.matches(&hit.endpoint_id, &hit.workspace_id))
+            .map_or(body.y, |hit| hit.rect.y);
+        self.open_workspace_context_menu(target.workspace_id.clone(), body.right(), y);
+        outcome.repaint = true;
+    }
+
     pub(super) fn open_workspace_context_menu(&mut self, workspace_id: String, x: u16, y: u16) {
         let Some(snapshot) = self.snapshot.as_deref() else {
             return;
@@ -108,9 +128,34 @@ impl ClientShellState {
         let collapsed = worktree.is_some_and(|worktree| {
             self.group_is_collapsed(&self.active_endpoint_id, &worktree.key)
         });
+        let agent = self
+            .navigation_target(&self.active_endpoint_id, &workspace_id)
+            .filter(|_| self.project_agent_available())
+            .map(|target| {
+                let preference = self.config.agent.clone();
+                let label = match crate::detect::parse_agent_label(&preference.kind) {
+                    Some(crate::detect::Agent::OpenCode) => "New agent · OpenCode".into(),
+                    Some(kind) => format!("New agent · {}", crate::detect::agent_label(kind)),
+                    None => "New agent".into(),
+                };
+                let project = if worktree.is_some_and(|w| w.is_linked_worktree) {
+                    tree::checkout_label(workspace)
+                } else {
+                    &workspace.label
+                };
+                ProjectAgentAction {
+                    target,
+                    project: project.to_owned(),
+                    label,
+                    preference,
+                    first_visible: 0,
+                }
+            });
+        self.hits.context_menu_rows.clear();
         self.overlay = Some(ClientShellOverlay::ContextMenu(ClientContextMenuOverlay {
             target: ClientContextMenuTarget::Workspace {
                 workspace_id,
+                agent,
                 is_git: worktree.is_some() || workspace.branch.is_some(),
                 is_linked_worktree: worktree.is_some_and(|worktree| worktree.is_linked_worktree),
                 has_worktree_children,
@@ -177,6 +222,18 @@ impl ClientShellState {
         }
         menu.highlighted = (menu.highlighted as isize + delta)
             .clamp(0, item_count.saturating_sub(1) as isize) as usize;
+        if let ClientContextMenuTarget::Workspace {
+            agent: Some(agent), ..
+        } = &mut menu.target
+        {
+            let capacity = self.last_composed_size.map_or(item_count, |(_, height)| {
+                usize::from(height.saturating_sub(2)).max(1)
+            });
+            agent.first_visible = agent
+                .first_visible
+                .min(menu.highlighted)
+                .max((menu.highlighted + 1).saturating_sub(capacity));
+        }
     }
 
     pub(super) fn activate_context_menu_item(
@@ -192,6 +249,11 @@ impl ClientShellState {
             return;
         };
         match menu.target {
+            ClientContextMenuTarget::Workspace {
+                agent: Some(agent), ..
+            } if action == ClientContextMenuAction::NewAgent => {
+                self.new_project_agent(agent, outcome)
+            }
             ClientContextMenuTarget::Workspace {
                 workspace_id,
                 close_group,
@@ -217,6 +279,55 @@ impl ClientShellState {
             ),
         }
         outcome.repaint = true;
+    }
+
+    fn new_project_agent(&mut self, action: ProjectAgentAction, outcome: &mut ClientShellInput) {
+        use crate::api::schema::{Method, TabCreateAgentParams};
+        let ProjectAgentAction {
+            target, preference, ..
+        } = action;
+        if target.endpoint_id != self.active_endpoint_id
+            || !self.navigation_target_valid(&target)
+            || !self.project_agent_available()
+        {
+            self.receive_endpoint_unavailable(
+                "This project is no longer available. Reopen its menu.".into(),
+            );
+            return;
+        }
+        if preference.kind != self.config.agent.kind || preference.args != self.config.agent.args {
+            self.push_endpoint_notice(
+                ClientEndpointNoticeKind::Rejected,
+                "agent_config_changed",
+                "Agent settings changed",
+                "Reopen the project menu to use the current agent.",
+            );
+            return;
+        }
+        if let Err(message) = preference.launch() {
+            self.push_endpoint_notice(
+                ClientEndpointNoticeKind::Rejected,
+                "agent_config_invalid",
+                "Agent start unavailable",
+                message,
+            );
+            return;
+        }
+        // Send the preference, not the expanded command. The target server owns
+        // shell readiness, OpenCode flags and the one launch in the new tab.
+        let method = Method::TabCreateAgent(TabCreateAgentParams {
+            workspace_id: target.workspace_id.clone(),
+            kind: preference.kind,
+            args: preference.args,
+        });
+        if self.push_endpoint_method_with_kind(
+            method,
+            PendingEndpointKind::NewAgentTab(target),
+            outcome,
+        ) {
+            self.navigate_workspace_id = None;
+            self.mode = ClientShellMode::Terminal;
+        }
     }
 
     fn activate_workspace_context_action(

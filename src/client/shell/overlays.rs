@@ -172,6 +172,10 @@ pub(crate) fn render_context_menu(
 ) -> Option<OverlayRender> {
     let items = menu.items();
     let screen = buffer.area;
+    let project = match &menu.target {
+        ClientContextMenuTarget::Workspace { agent, .. } => agent.as_ref(),
+        _ => None,
+    };
     let max_item_width = items
         .iter()
         .map(|item| display_width(item.label))
@@ -179,6 +183,7 @@ pub(crate) fn render_context_menu(
         .unwrap_or(0);
     let width = max_item_width
         .saturating_add(4)
+        .max(project.map_or(0, |p| display_width(&p.project).min(36) + 6))
         .max(14)
         .min(screen.width.max(1));
     let height = (items.len() as u16)
@@ -193,13 +198,36 @@ pub(crate) fn render_context_menu(
             .saturating_add(screen.height.saturating_sub(height)),
     );
     let rect = Rect::new(x, y, width, height);
+    // The menu may cover bold project rows or styled terminal contents.
+    buffer.set_style(rect, Style::reset());
     let inner = panel(buffer, rect, palette.accent, palette.panel_bg)?;
-    let mut rows = Vec::new();
-    for (index, item) in items.iter().enumerate() {
-        let row_y = inner.y.saturating_add(index as u16);
-        if row_y >= inner.bottom() {
-            break;
+    if let Some(agent) = project {
+        let room = inner.width.saturating_sub(4);
+        if room > 0 {
+            let project = crate::ui::truncate_end(&agent.project, room.into());
+            put_text(
+                buffer,
+                inner.x + 1,
+                rect.y,
+                room + 2,
+                &format!(" {project} "),
+                Style::default().fg(palette.text).bg(palette.panel_bg),
+            );
         }
+    }
+    let mut rows = Vec::new();
+    // Keep the highlighted action and its original hit index together even
+    // when the project menu is taller than the terminal.
+    let capacity = usize::from(inner.height);
+    let start = project.map_or(0, |p| {
+        p.first_visible
+            .min(items.len().saturating_sub(capacity))
+            .min(menu.highlighted)
+            .max((menu.highlighted + 1).saturating_sub(capacity))
+    });
+    for (row_y, (index, item)) in
+        (inner.y..inner.bottom()).zip(items.iter().enumerate().skip(start))
+    {
         let row = Rect::new(inner.x, row_y, inner.width, 1);
         let highlighted = index == menu.highlighted;
         let style = if highlighted {
@@ -211,7 +239,15 @@ pub(crate) fn render_context_menu(
             Style::default().fg(palette.text).bg(palette.panel_bg)
         };
         buffer.set_style(row, style);
-        put_text(buffer, row.x, row.y, row.width, item.label, style);
+        let pad = u16::from(project.is_some() && row.width > display_width(item.label));
+        put_text(
+            buffer,
+            row.x + pad,
+            row.y,
+            row.width - pad,
+            item.label,
+            style,
+        );
         rows.push((row, index));
     }
     Some(OverlayRender {

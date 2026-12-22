@@ -108,8 +108,17 @@ pub(crate) struct DeferredWorkspaceShell {
 }
 
 #[derive(Debug)]
+pub(super) struct ProjectAgentLaunch {
+    terminal_id: crate::terminal::TerminalId,
+    args: Vec<String>,
+    source_client: Option<u64>,
+}
+
+#[derive(Debug)]
 pub(crate) struct PendingTabAutoStartAgent {
     kind: crate::detect::Agent,
+    /// Only a new project tab has an explicit, terminal-bound launch.
+    explicit: Option<ProjectAgentLaunch>,
     pane_id: String,
     deadline: Instant,
 }
@@ -901,7 +910,8 @@ impl App {
                 .then(|| config.session_auto_start_agent())
                 .flatten();
             if next_agent != self.tab_auto_start_agent {
-                self.pending_tab_auto_start_agents.clear();
+                self.pending_tab_auto_start_agents
+                    .retain(|pending| pending.explicit.is_some());
                 self.tab_auto_start_agent = next_agent;
                 if next_agent.is_some() {
                     self.queue_existing_tab_auto_start_agents();

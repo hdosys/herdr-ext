@@ -527,6 +527,7 @@ pub(super) struct ClientWorktreeRemoveOverlay {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ClientContextMenuAction {
+    NewAgent,
     Rename,
     Close,
     NewWorktree,
@@ -548,6 +549,7 @@ pub(super) enum ClientContextMenuAction {
 pub(super) enum ClientContextMenuTarget {
     Workspace {
         workspace_id: String,
+        agent: Option<ProjectAgentAction>,
         is_git: bool,
         is_linked_worktree: bool,
         has_worktree_children: bool,
@@ -568,6 +570,15 @@ pub(super) enum ClientContextMenuTarget {
 }
 
 #[derive(Debug)]
+pub(super) struct ProjectAgentAction {
+    pub(super) target: WorkspaceNavigationTarget,
+    pub(super) project: String,
+    pub(super) label: String,
+    pub(super) preference: crate::config::AgentConfig,
+    pub(super) first_visible: usize,
+}
+
+#[derive(Debug)]
 pub(super) struct ClientContextMenuOverlay {
     pub(super) target: ClientContextMenuTarget,
     pub(super) x: u16,
@@ -575,8 +586,8 @@ pub(super) struct ClientContextMenuOverlay {
     pub(super) highlighted: usize,
 }
 
-pub(super) struct ClientContextMenuItem {
-    pub(super) label: &'static str,
+pub(super) struct ClientContextMenuItem<'a> {
+    pub(super) label: &'a str,
     pub(super) action: ClientContextMenuAction,
 }
 
@@ -636,6 +647,7 @@ impl ClientShellOverlay {
 #[derive(Debug)]
 pub(super) enum PendingEndpointKind {
     Generic,
+    NewAgentTab(WorkspaceNavigationTarget),
     ProductAnnouncementDismiss {
         version: String,
         id: String,

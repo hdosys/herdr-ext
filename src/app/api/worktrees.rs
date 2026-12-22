@@ -274,6 +274,40 @@ impl App {
         })
     }
 
+    /// A project launch is scoped to the clicked checkout, even if the user's
+    /// ordinary new-tab policy points home or the focused pane changed directory.
+    pub(super) fn project_agent_cwd(
+        &self,
+        ws_idx: usize,
+    ) -> Result<PathBuf, (&'static str, String)> {
+        self.require_restored_worktree_ready(ws_idx)
+            .map_err(|e| (e.code, e.message))?;
+        let ws = &self.state.workspaces[ws_idx];
+        let path = ws
+            .worktree_space()
+            .map(|space| space.checkout_path.clone())
+            .or_else(|| self.seed_cwd_from_workspace(ws_idx))
+            .filter(|path| path.is_absolute() && path.is_dir())
+            .ok_or_else(|| {
+                (
+                    "workspace_unavailable",
+                    "Project directory is no longer available.".to_owned(),
+                )
+            })?;
+        if self.pending_api_worktree_removes.contains_key(&ws.id)
+            || (!self.pending_api_worktree_remove_paths.is_empty()
+                && self
+                    .pending_api_worktree_remove_paths
+                    .contains_key(&crate::worktree::canonical_or_original(&path)))
+        {
+            return Err((
+                "worktree_operation_in_progress",
+                "This checkout is being removed.".into(),
+            ));
+        }
+        Ok(path)
+    }
+
     fn require_restored_worktree_ready(&self, ws_idx: usize) -> Result<(), ApiFailure> {
         if self.state.workspaces.get(ws_idx).is_some_and(|workspace| {
             self.pending_restored_worktree_spaces

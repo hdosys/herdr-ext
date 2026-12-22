@@ -2000,6 +2000,57 @@ async fn client_shell_config_diagnostics_follow_keybinding_ownership() {
 }
 
 #[tokio::test]
+async fn project_agent_tab_focus_and_delayed_failure_stay_with_the_requesting_client() {
+    let mut server = test_headless_server();
+    server.app.state.workspaces = vec![
+        crate::workspace::Workspace::test_new("original"),
+        crate::workspace::Workspace::test_new("target"),
+    ];
+    server.app.state.ensure_test_terminals();
+    server.app.state.active = Some(0);
+    server.app.state.mode = crate::app::Mode::Terminal;
+    let workspace_id = server.app.public_workspace_id(1);
+    let (source, _render) = connect_matching_test_shell(&mut server, 7);
+    let (other, _other_render) = connect_matching_test_shell(&mut server, 8);
+    let original = client_shell_snapshot(&source).focused_tab_id.clone();
+    assert_eq!(client_shell_snapshot(&other).focused_tab_id, original);
+    let (respond_to, response) = std::sync::mpsc::channel();
+    server.handle_client_shell_api_request(
+        7,
+        api::ApiRequestMessage {
+            request: api::schema::Request {
+                id: "create".into(),
+                method: api::schema::Method::TabCreateAgent(api::schema::TabCreateAgentParams {
+                    workspace_id,
+                    kind: "opencode".into(),
+                    args: vec![],
+                }),
+            },
+            respond_to,
+            response_write_complete: None,
+        },
+    );
+    let success: api::schema::SuccessResponse =
+        serde_json::from_str(&response.try_recv().unwrap()).unwrap();
+    let api::schema::ResponseResult::TabCreated { tab, .. } = success.result else {
+        panic!("expected tab")
+    };
+    assert_eq!(server.shell_tab_id_for_client(7), Some(tab.tab_id));
+    assert_eq!(server.shell_tab_id_for_client(8), original);
+    server.promote_client_to_foreground(8);
+    let deadline = server.app.tab_auto_start_deadline().unwrap();
+    server.app.try_start_tab_auto_start_agents(deadline);
+    server.drain_all_internal_events_with_forwarding();
+    let failed = |bytes| {
+        matches!(read_server_message(bytes), ServerMessage::SemanticNotification(n)
+        if n.kind == protocol::SemanticNotificationKind::Custom && n.title.contains("opencode") && n.body.as_deref().is_some_and(|s| s.contains("in time")))
+    };
+    assert!(source.try_iter().any(failed));
+    assert!(!other.try_iter().any(failed));
+    shutdown_test_runtimes(&mut server);
+}
+
+#[tokio::test]
 async fn client_shell_tab_focus_changes_only_the_source_connection() {
     let mut server = test_headless_server();
     let mut workspace = crate::workspace::Workspace::test_new("independent-tabs");

@@ -322,6 +322,29 @@ impl HeadlessServer {
             (original, proxy_rx)
         });
         match &ev {
+            AppEvent::TabAgentStartFailed {
+                client_id,
+                title,
+                body,
+            } => {
+                // Do not redirect a delayed failure to a different foreground
+                // client, or keep the endpoint command lane busy during startup.
+                self.send_to_client(
+                    *client_id,
+                    ServerMessage::SemanticNotification(protocol::SemanticNotification {
+                        kind: protocol::SemanticNotificationKind::Custom,
+                        title: title.clone(),
+                        body: Some(body.clone()),
+                        sound: None,
+                        agent: None,
+                        workspace_id: None,
+                        tab_id: None,
+                        pane_id: None,
+                        position: None,
+                    }),
+                );
+                false
+            }
             AppEvent::TerminalBell { pane_id, count } => {
                 if !self.send_to_foreground_client(ServerMessage::TerminalBell { count: *count }) {
                     debug!(

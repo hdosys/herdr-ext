@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::sync::Arc;
 
 use crate::render_signal::RenderSignal;
@@ -14,9 +15,23 @@ use crate::layout::PaneId;
 /// The PTY implementation still delegates to the legacy pane runtime while the
 /// migration proceeds, but production code now depends on this terminal-layer
 /// type instead of the pane module's implementation detail.
-pub struct TerminalRuntime(crate::pane::PaneRuntime);
+pub struct TerminalRuntime(crate::pane::PaneRuntime, Cell<bool>);
 
 impl TerminalRuntime {
+    fn new(pane: crate::pane::PaneRuntime) -> Self {
+        Self(pane, Cell::new(false))
+    }
+
+    // Reserve only a newly constructed shell. Any successful input invalidates
+    // the reservation; a replacement PTY starts unreserved even for the same ID.
+    pub(crate) fn reserve_project_launch(&self) {
+        self.1.set(true);
+    }
+
+    pub(crate) fn project_launch_reserved(&self) -> bool {
+        self.1.get()
+    }
+
     pub fn shutdown(self) -> bool {
         self.0.shutdown()
     }
@@ -78,7 +93,7 @@ impl TerminalRuntime {
             render_notify,
             render_dirty,
         )
-        .map(Self)
+        .map(Self::new)
     }
 
     // Wrapper mirrors pane runtime construction arguments.
@@ -111,7 +126,7 @@ impl TerminalRuntime {
             render_notify,
             render_dirty,
         )
-        .map(Self)
+        .map(Self::new)
     }
 
     // Wrapper mirrors pane runtime construction arguments.
@@ -146,7 +161,7 @@ impl TerminalRuntime {
             render_notify,
             render_dirty,
         )
-        .map(Self)
+        .map(Self::new)
     }
 
     // Wrapper mirrors pane runtime construction arguments.
@@ -181,7 +196,7 @@ impl TerminalRuntime {
             render_notify,
             render_dirty,
         )
-        .map(Self)
+        .map(Self::new)
     }
 
     // Wrapper mirrors pane runtime construction arguments, including detection policy.
@@ -216,7 +231,7 @@ impl TerminalRuntime {
             render_notify,
             render_dirty,
         )
-        .map(Self)
+        .map(Self::new)
     }
 
     pub fn apply_host_terminal_theme(&self, theme: crate::terminal_theme::TerminalTheme) {
@@ -475,7 +490,12 @@ impl TerminalRuntime {
     }
 
     pub fn try_send_bytes(&self, bytes: Bytes) -> Result<(), mpsc::error::TrySendError<Bytes>> {
-        self.0.try_send_bytes(bytes)
+        let nonempty = !bytes.is_empty();
+        self.0.try_send_bytes(bytes)?;
+        if nonempty {
+            self.1.set(false);
+        }
+        Ok(())
     }
 
     pub(crate) fn validate_input_submission(&self, bytes: &[u8]) -> std::io::Result<()> {
@@ -489,12 +509,17 @@ impl TerminalRuntime {
         delay: std::time::Duration,
         deadline: Option<std::time::Instant>,
     ) -> std::io::Result<std::sync::mpsc::Receiver<std::io::Result<()>>> {
-        self.0
-            .queue_user_input_submission(text, enter, delay, deadline)
+        let result = self
+            .0
+            .queue_user_input_submission(text, enter, delay, deadline)?;
+        self.1.set(false);
+        Ok(result)
     }
 
     pub fn try_send_paste(&self, text: String) -> Result<(), mpsc::error::TrySendError<Bytes>> {
-        self.0.try_send_paste(text)
+        self.0.try_send_paste(text)?;
+        self.1.set(false);
+        Ok(())
     }
 
     pub fn try_send_focus_event(&self, event: crate::ghostty::FocusEvent) -> bool {
@@ -637,12 +662,12 @@ impl TerminalRuntime {
 
     pub(crate) fn test_with_channel(cols: u16, rows: u16) -> (Self, mpsc::Receiver<Bytes>) {
         let (runtime, rx) = crate::pane::PaneRuntime::test_with_channel(cols, rows);
-        (Self(runtime), rx)
+        (Self::new(runtime), rx)
     }
 
     #[cfg(unix)]
     pub(crate) fn test_with_actor(actor: crate::pty::actor::PtyIoActorHandle) -> Self {
-        Self(crate::pane::PaneRuntime::test_with_actor(actor))
+        Self::new(crate::pane::PaneRuntime::test_with_actor(actor))
     }
 
     pub(crate) fn test_with_channel_capacity(
@@ -652,11 +677,11 @@ impl TerminalRuntime {
     ) -> (Self, mpsc::Receiver<Bytes>) {
         let (runtime, rx) =
             crate::pane::PaneRuntime::test_with_channel_capacity(cols, rows, capacity);
-        (Self(runtime), rx)
+        (Self::new(runtime), rx)
     }
 
     pub(crate) fn test_with_screen_bytes(cols: u16, rows: u16, bytes: &[u8]) -> Self {
-        Self(crate::pane::PaneRuntime::test_with_screen_bytes(
+        Self::new(crate::pane::PaneRuntime::test_with_screen_bytes(
             cols, rows, bytes,
         ))
     }
@@ -671,7 +696,7 @@ impl TerminalRuntime {
         scrollback_limit_bytes: usize,
         bytes: &[u8],
     ) -> Self {
-        Self(crate::pane::PaneRuntime::test_with_scrollback_bytes(
+        Self::new(crate::pane::PaneRuntime::test_with_scrollback_bytes(
             cols,
             rows,
             scrollback_limit_bytes,
@@ -693,6 +718,6 @@ impl TerminalRuntime {
             bytes,
             channel_capacity,
         );
-        (Self(runtime), rx)
+        (Self::new(runtime), rx)
     }
 }
