@@ -358,12 +358,24 @@ impl ClientShellState {
         title: impl Into<String>,
         body: impl Into<String>,
     ) -> bool {
+        let boot_id = self
+            .snapshot
+            .as_deref()
+            .map(|snapshot| snapshot.boot_id.clone())
+            .unwrap_or_else(|| "disconnected".to_owned());
+        self.push_notice_for_boot(boot_id, kind, code, title, body)
+    }
+
+    fn push_notice_for_boot(
+        &mut self,
+        boot_id: String,
+        kind: ClientEndpointNoticeKind,
+        code: impl Into<String>,
+        title: impl Into<String>,
+        body: impl Into<String>,
+    ) -> bool {
         let key = ClientEndpointNoticeKey {
-            boot_id: self
-                .snapshot
-                .as_deref()
-                .map(|snapshot| snapshot.boot_id.clone())
-                .unwrap_or_else(|| "disconnected".to_owned()),
+            boot_id,
             kind,
             code: code.into(),
         };
@@ -469,13 +481,38 @@ impl ClientShellState {
         true
     }
 
-    pub(crate) fn receive_endpoint_error(&mut self, message: String) -> bool {
+    pub(crate) fn receive_endpoint_error_from(
+        &mut self,
+        source: &ClientEndpointId,
+        message: String,
+    ) -> bool {
+        // A launch can finish after the user switches machines. Its error
+        // belongs to the source connection, never to the new active pane.
+        let Some(boot_id) = self.endpoint_boot_id(source).map(str::to_owned) else {
+            return false;
+        };
         let (code, title) = if message.starts_with("Paste rejected") {
             ("paste_rejected", "Paste rejected")
         } else {
             ("action_failed", "Action failed")
         };
-        self.push_endpoint_notice(ClientEndpointNoticeKind::Rejected, code, title, message)
+        let body = if self.multi_endpoint_active() || !self.endpoint_is_active(source) {
+            format!("{}: {message}", self.endpoint_label(source))
+        } else {
+            message
+        };
+        self.push_notice_for_boot(
+            boot_id,
+            ClientEndpointNoticeKind::Rejected,
+            code,
+            title,
+            body,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn receive_endpoint_error(&mut self, message: String) -> bool {
+        self.receive_endpoint_error_from(&self.active_endpoint_id.clone(), message)
     }
 
     pub(crate) fn receive_endpoint_unavailable(&mut self, message: String) -> bool {

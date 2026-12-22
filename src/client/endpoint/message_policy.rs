@@ -26,6 +26,7 @@ pub(crate) fn accepts_endpoint_message(
         || matches!(
             message,
             ServerMessage::EndpointControl { .. }
+                | ServerMessage::ClientShellError { .. }
                 | ServerMessage::SemanticNotification(_)
                 | ServerMessage::ServerShutdown { .. }
                 | ServerMessage::ClientShellSnapshot(_)

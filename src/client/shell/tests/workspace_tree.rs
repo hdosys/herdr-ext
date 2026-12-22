@@ -597,6 +597,43 @@ fn project_agent_failure_is_visible_without_enabling_background_toasts() {
         .iter()
         .any(|row| row.contains("Could not start opencode")));
     assert!(!rows.iter().any(|row| row.contains("Paste rejected")));
+
+    let mut remote = local_endpoint();
+    remote.label = "Builder".into();
+    remote.endpoint_id = ClientEndpointId::Ssh(
+        crate::client::endpoint::ProfileId::parse("0123456789abcdef0123456789abcdef").unwrap(),
+    );
+    let id = remote.endpoint_id.clone();
+    state.endpoints.push(remote);
+    let mut snap = project();
+    snap.boot_id = "builder-boot".into();
+    state.set_endpoint_snapshot(&id, Box::new(snap));
+    assert!(state.activate_endpoint_projection(&id));
+    assert!(state.activate_endpoint_projection(&ClientEndpointId::Local));
+    state.set_pane_surface(surface());
+    let error = crate::protocol::ServerMessage::ClientShellError {
+        message: "Could not start codex in w2:p4.".into(),
+    };
+    assert!(crate::client::endpoint::accepts_endpoint_message(
+        false, false, false, &error
+    ));
+    let crate::protocol::ServerMessage::ClientShellError { message } = error else {
+        unreachable!()
+    };
+    assert!(state.receive_endpoint_error_from(&id, message.clone()));
+    assert!(!state.receive_endpoint_error_from(&id, message));
+    assert_eq!(
+        state.visible_endpoint_notice.as_ref().unwrap().key.boot_id,
+        "builder-boot"
+    );
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.contains("Builder: Could not start codex"))
+            .count(),
+        1
+    );
+    assert!(state.active_endpoint_id.is_local());
 }
 
 #[test]

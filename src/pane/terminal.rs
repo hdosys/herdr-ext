@@ -468,6 +468,13 @@ impl PaneTerminal {
         self.ghostty.alternate_screen_active()
     }
 
+    pub(super) fn cursor_at_prompt(&self) -> bool {
+        self.ghostty
+            .core
+            .lock()
+            .is_ok_and(|core| core.terminal.cursor_at_prompt().unwrap_or(false))
+    }
+
     pub fn wheel_routing(&self) -> Option<crate::pane::WheelRouting> {
         self.ghostty.wheel_routing()
     }

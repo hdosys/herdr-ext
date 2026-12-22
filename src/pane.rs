@@ -3528,6 +3528,10 @@ impl PaneRuntime {
         self.terminal.alternate_screen_active()
     }
 
+    pub(crate) fn cursor_at_prompt(&self) -> bool {
+        self.terminal.cursor_at_prompt()
+    }
+
     pub fn cursor_state(&self, area: Rect, show_cursor: bool) -> Option<TerminalCursorState> {
         if !show_cursor {
             return None;

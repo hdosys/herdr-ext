@@ -846,8 +846,8 @@ fn project_shell_ready(
     if runtime.alternate_screen_active() {
         return false;
     }
-    if crate::platform::is_powershell_process_name(shell_name) && runtime.has_reported_cwd()
-        || runtime.bracketed_paste_enabled()
+    if runtime.cursor_at_prompt()
+        || (crate::platform::is_powershell_process_name(shell_name) && runtime.has_reported_cwd())
     {
         return true;
     }
@@ -1075,6 +1075,7 @@ mod tests {
         use crate::terminal::TerminalRuntime;
         for action in [
             "ready",
+            "semantic",
             "input",
             "paste",
             "replace",
@@ -1098,7 +1099,8 @@ mod tests {
             app.state.ensure_test_terminals();
             let (runtime, mut input) = TerminalRuntime::test_with_channel(80, 24);
             runtime.reserve_project_launch();
-            runtime.test_process_pty_bytes(b"Startup banner: enter a value: ");
+            runtime.test_process_pty_bytes(b"\x1b[?2004hStartup banner: enter a value: ");
+            assert!(runtime.bracketed_paste_enabled());
             app.terminal_runtimes.insert(terminal_id.clone(), runtime);
             app.queue_tab_agent(
                 0,
@@ -1147,21 +1149,30 @@ mod tests {
                 }
                 _ => {}
             }
-            if matches!(action, "input" | "paste") {
+            if action == "paste" {
+                assert_eq!(
+                    input.try_recv().unwrap().as_ref(),
+                    b"\x1b[200~draft\x1b[201~"
+                );
+            } else if action == "input" {
                 assert_eq!(input.try_recv().unwrap().as_ref(), b"draft");
             }
-            app.terminal_runtimes
-                .get(&terminal_id)
-                .unwrap()
-                .test_process_pty_bytes(b"\r\n$ ");
+            let runtime = app.terminal_runtimes.get(&terminal_id).unwrap();
+            if action == "semantic" {
+                runtime.test_process_pty_bytes(b"\r\n\x1b]133;A\x07custom prompt \x1b]133;B\x07");
+                assert!(runtime.cursor_at_prompt());
+            } else {
+                runtime.test_process_pty_bytes(b"\r\n$ ");
+            }
             let now = if action == "timeout" {
                 app.tab_auto_start_deadline().unwrap()
             } else {
                 Instant::now()
             };
-            assert_eq!(app.try_start_tab_auto_start_agents(now), action == "ready");
+            let ready = matches!(action, "ready" | "semantic");
+            assert_eq!(app.try_start_tab_auto_start_agents(now), ready);
             assert!(app.pending_tab_auto_start_agents.is_empty());
-            if action == "ready" {
+            if ready {
                 let bytes = input.try_recv().unwrap();
                 let command = std::str::from_utf8(&bytes).unwrap();
                 assert!(

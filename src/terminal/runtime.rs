@@ -382,6 +382,10 @@ impl TerminalRuntime {
         self.0.alternate_screen_active()
     }
 
+    pub(crate) fn cursor_at_prompt(&self) -> bool {
+        self.0.cursor_at_prompt()
+    }
+
     pub fn cursor_state(
         &self,
         area: Rect,
