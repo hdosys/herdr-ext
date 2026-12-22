@@ -15,21 +15,44 @@ use crate::layout::PaneId;
 /// The PTY implementation still delegates to the legacy pane runtime while the
 /// migration proceeds, but production code now depends on this terminal-layer
 /// type instead of the pane module's implementation detail.
-pub struct TerminalRuntime(crate::pane::PaneRuntime, Cell<bool>);
+pub struct TerminalRuntime(crate::pane::PaneRuntime, Cell<ProjectLaunch>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectLaunch {
+    None,
+    Reserved,
+    Cancelled,
+}
 
 impl TerminalRuntime {
     fn new(pane: crate::pane::PaneRuntime) -> Self {
-        Self(pane, Cell::new(false))
+        Self(pane, Cell::new(ProjectLaunch::None))
     }
 
     // Reserve only a newly constructed shell. Any successful input invalidates
     // the reservation; a replacement PTY starts unreserved even for the same ID.
     pub(crate) fn reserve_project_launch(&self) {
-        self.1.set(true);
+        self.1.set(ProjectLaunch::Reserved);
     }
 
     pub(crate) fn project_launch_reserved(&self) -> bool {
-        self.1.get()
+        self.1.get() == ProjectLaunch::Reserved
+    }
+
+    fn received_input(&self) {
+        if self.project_launch_reserved() {
+            self.1.set(ProjectLaunch::Cancelled);
+        }
+    }
+
+    pub(crate) fn project_launch_submitted(&self) {
+        self.1.set(ProjectLaunch::None);
+    }
+
+    // Neither a pending action nor a draft that cancelled it may turn into
+    // a different automatic command when session settings are reloaded.
+    pub(crate) fn allows_reload_launch(&self) -> bool {
+        self.1.get() == ProjectLaunch::None
     }
 
     pub fn shutdown(self) -> bool {
@@ -493,7 +516,7 @@ impl TerminalRuntime {
         let nonempty = !bytes.is_empty();
         self.0.try_send_bytes(bytes)?;
         if nonempty {
-            self.1.set(false);
+            self.received_input();
         }
         Ok(())
     }
@@ -512,13 +535,13 @@ impl TerminalRuntime {
         let result = self
             .0
             .queue_user_input_submission(text, enter, delay, deadline)?;
-        self.1.set(false);
+        self.received_input();
         Ok(result)
     }
 
     pub fn try_send_paste(&self, text: String) -> Result<(), mpsc::error::TrySendError<Bytes>> {
         self.0.try_send_paste(text)?;
-        self.1.set(false);
+        self.received_input();
         Ok(())
     }
 

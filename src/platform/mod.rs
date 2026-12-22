@@ -591,6 +591,19 @@ pub(crate) fn initial_pane_shell_ready_for_input(
     }
 }
 
+/// Minimal shells may not advertise a line editor or report cwd. Recognize
+/// only their plain default prompt, not arbitrary output ending in punctuation.
+pub(crate) fn plain_shell_prompt(shell_name: &str, line: &str, cwd: &std::path::Path) -> bool {
+    match normalized_process_name(shell_name).as_str() {
+        "cmd" => line.strip_suffix('>').is_some_and(|path| {
+            let path = std::path::Path::new(path);
+            path.is_absolute() && path.canonicalize().is_ok_and(|actual| actual == cwd)
+        }),
+        "sh" | "dash" | "ash" | "ksh" | "mksh" | "bash" => matches!(line, "$" | "#"),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod initial_shell_readiness_tests {
     use super::initial_pane_shell_ready_for_input;

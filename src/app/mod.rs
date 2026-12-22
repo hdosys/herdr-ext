@@ -110,6 +110,8 @@ pub(crate) struct DeferredWorkspaceShell {
 #[derive(Debug)]
 pub(super) struct ProjectAgentLaunch {
     terminal_id: crate::terminal::TerminalId,
+    cwd: std::path::PathBuf,
+    membership: Option<crate::workspace::WorktreeSpaceMembership>,
     args: Vec<String>,
     source_client: Option<u64>,
 }

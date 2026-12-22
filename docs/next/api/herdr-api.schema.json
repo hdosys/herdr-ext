@@ -4344,6 +4344,16 @@
               },
               "type": "array"
             },
+            "expected_checkout": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/request/$defs/WorkspaceWorktreeInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "kind": {
               "type": "string"
             },
@@ -5235,7 +5245,7 @@
         {
           "properties": {
             "method": {
-              "const": "tab.create_agent",
+              "const": "tab.create_project_agent",
               "type": "string"
             },
             "params": {

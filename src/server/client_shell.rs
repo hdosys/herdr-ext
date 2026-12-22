@@ -98,6 +98,7 @@ pub(super) fn snapshot_with_completions(
             app.public_pane_id(workspace_index, pane_id)
         })
         .or_else(|| snapshot.focused_pane_id.clone());
+    let mut workspace_checkouts = Vec::new();
     let workspaces = snapshot
         .workspaces
         .into_iter()
@@ -107,6 +108,15 @@ pub(super) fn snapshot_with_completions(
             let mut tokens = workspace.tokens.into_iter().collect::<Vec<_>>();
             tokens.sort_by(|left, right| left.0.cmp(&right.0));
             let workspace_id = workspace.workspace_id;
+            let worktree = workspace.worktree.map(|membership| {
+                let summary = protocol::ClientShellWorktree {
+                    key: membership.repo_key.clone(),
+                    label: membership.repo_name.clone(),
+                    is_linked_worktree: membership.is_linked_worktree,
+                };
+                workspace_checkouts.push((workspace_id.clone(), membership));
+                summary
+            });
             let active_tab_id = location
                 .and_then(|location| location.active_tab_ids.get(&workspace_id))
                 .cloned()
@@ -130,13 +140,7 @@ pub(super) fn snapshot_with_completions(
                 branch: state.branch(),
                 git_ahead_behind: state.git_ahead_behind(),
                 tokens,
-                worktree: workspace
-                    .worktree
-                    .map(|worktree| protocol::ClientShellWorktree {
-                        key: worktree.repo_key,
-                        label: worktree.repo_name,
-                        is_linked_worktree: worktree.is_linked_worktree,
-                    }),
+                worktree,
                 agent_status: workspace.agent_status,
             }
         })
@@ -291,6 +295,7 @@ pub(super) fn snapshot_with_completions(
     let shell = protocol::endpoint::ShellSnapshot {
         tab_bar_right_spans,
         agent_branches,
+        workspace_checkouts,
         core: protocol::ClientShellSnapshot {
             boot_id: boot_id.to_owned(),
             revision,

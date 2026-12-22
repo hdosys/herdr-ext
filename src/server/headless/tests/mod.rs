@@ -2022,6 +2022,7 @@ async fn project_agent_tab_focus_and_delayed_failure_stay_with_the_requesting_cl
                 id: "create".into(),
                 method: api::schema::Method::TabCreateAgent(api::schema::TabCreateAgentParams {
                     workspace_id,
+                    expected_checkout: None,
                     kind: "opencode".into(),
                     args: vec![],
                 }),

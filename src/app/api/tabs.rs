@@ -45,7 +45,34 @@ impl App {
     }
 
     pub(super) fn handle_tab_create(&mut self, id: String, params: TabCreateParams) -> String {
-        self.create_tab_for_request(id, params, None)
+        let ws_idx = if let Some(workspace_id) = &params.workspace_id {
+            let Some(ws_idx) = self.parse_workspace_id(workspace_id) else {
+                return workspace_not_found(id, workspace_id);
+            };
+            ws_idx
+        } else if let Some(active) = self.state.active {
+            active
+        } else {
+            return encode_error(id, "workspace_not_found", "no active workspace");
+        };
+        let cwd = params.cwd.map(PathBuf::from).unwrap_or_else(|| {
+            self.resolve_new_terminal_cwd(self.focused_pane_cwd_in_workspace(ws_idx))
+        });
+        let extra_env = match super::env::normalize_launch_env(params.env) {
+            Ok(env) => env,
+            Err((code, message)) => return encode_error(id, &code, message),
+        };
+        self.create_tab_for_request(
+            id,
+            ws_idx,
+            cwd,
+            TabOptions {
+                label: params.label,
+                focus: params.focus,
+                extra_env,
+                agent: None,
+            },
+        )
     }
 
     pub(super) fn handle_tab_create_agent(
@@ -56,6 +83,7 @@ impl App {
     ) -> String {
         let TabCreateAgentParams {
             workspace_id,
+            expected_checkout,
             kind,
             args,
         } = params;
@@ -66,65 +94,69 @@ impl App {
             Ok(launch) => launch,
             Err(message) => return encode_error(id, "agent_config_invalid", message),
         };
+        let Some(ws_idx) = self
+            .state
+            .workspaces
+            .iter()
+            .position(|ws| ws.id == workspace_id)
+        else {
+            return workspace_not_found(id, &workspace_id);
+        };
+        // The client's path is a precondition, never a choice of launch cwd.
+        if self.workspace_info(ws_idx).worktree != expected_checkout {
+            return encode_error(
+                id,
+                "checkout_changed",
+                "This checkout changed. Reopen the project menu.",
+            );
+        }
+        let cwd = match self.project_agent_cwd(ws_idx) {
+            Ok(path) => path,
+            Err((code, message)) => return encode_error(id, code, message),
+        };
+        let Ok(expected_cwd) = cwd.canonicalize() else {
+            return encode_error(
+                id,
+                "workspace_unavailable",
+                "Cannot verify the project directory.",
+            );
+        };
         self.create_tab_for_request(
             id,
-            TabCreateParams {
-                workspace_id: Some(workspace_id),
-                cwd: None,
+            ws_idx,
+            cwd,
+            TabOptions {
                 label: None,
                 focus: true,
-                env: Default::default(),
+                extra_env: Vec::new(),
+                agent: Some(RequestedAgent {
+                    kind,
+                    args,
+                    source_client,
+                    expected_cwd,
+                }),
             },
-            Some((kind, args, source_client)),
         )
     }
 
     fn create_tab_for_request(
         &mut self,
         id: String,
-        params: TabCreateParams,
-        launch: Option<(crate::detect::Agent, Vec<String>, Option<u64>)>,
+        ws_idx: usize,
+        cwd: PathBuf,
+        options: TabOptions,
     ) -> String {
-        let TabCreateParams {
-            workspace_id,
-            cwd,
-            focus,
+        let TabOptions {
             label,
-            env,
-        } = params;
-        let ws_idx = if let Some(workspace_id) = workspace_id {
-            let Some(ws_idx) = self.parse_workspace_id(&workspace_id) else {
-                return workspace_not_found(id, &workspace_id);
-            };
-            // A project action must not resolve an obsolete ID as a list index.
-            if launch.is_some() && self.state.workspaces[ws_idx].id != workspace_id {
-                return workspace_not_found(id, &workspace_id);
-            }
-            ws_idx
-        } else if let Some(active) = self.state.active {
-            active
-        } else {
-            return encode_error(id, "workspace_not_found", "no active workspace");
-        };
-        let cwd = if launch.is_some() {
-            match self.project_agent_cwd(ws_idx) {
-                Ok(path) => path,
-                Err((code, message)) => return encode_error(id, code, message),
-            }
-        } else {
-            cwd.map(PathBuf::from).unwrap_or_else(|| {
-                self.resolve_new_terminal_cwd(self.focused_pane_cwd_in_workspace(ws_idx))
-            })
-        };
+            focus,
+            extra_env,
+            agent,
+        } = options;
         let (rows, cols) = self.state.new_pane_size(crate::ui::NewPanePlacement::Alone);
         let default_shell = self.state.default_shell.clone();
         let scrollback_limit_bytes = self.state.pane_scrollback_limit_bytes;
         let host_terminal_theme = self.state.host_terminal_theme;
         let host_terminal_appearance = self.state.host_terminal_appearance;
-        let extra_env = match super::env::normalize_launch_env(env) {
-            Ok(env) => env,
-            Err((code, message)) => return encode_error(id, &code, message),
-        };
         let result = self
             .state
             .workspaces
@@ -144,14 +176,16 @@ impl App {
             });
         match result {
             Ok((tab_idx, terminal, runtime)) => {
-                let launch = launch.map(|(kind, args, source_client)| {
+                let launch = agent.map(|requested| {
                     runtime.reserve_project_launch();
                     (
-                        kind,
+                        requested.kind,
                         crate::app::ProjectAgentLaunch {
                             terminal_id: terminal.id.clone(),
-                            args,
-                            source_client,
+                            cwd: requested.expected_cwd,
+                            membership: self.state.workspaces[ws_idx].worktree_space.clone(),
+                            args: requested.args,
+                            source_client: requested.source_client,
                         },
                     )
                 });
@@ -375,6 +409,20 @@ impl App {
     }
 }
 
+struct TabOptions {
+    label: Option<String>,
+    focus: bool,
+    extra_env: Vec<(String, String)>,
+    agent: Option<RequestedAgent>,
+}
+
+struct RequestedAgent {
+    kind: crate::detect::Agent,
+    args: Vec<String>,
+    source_client: Option<u64>,
+    expected_cwd: PathBuf,
+}
+
 fn workspace_not_found(id: String, workspace_id: &str) -> String {
     encode_error(
         id,
@@ -517,8 +565,9 @@ mod tests {
         app.state.ensure_test_terminals();
         app.state.active = Some(0);
         let workspace_id = app.public_workspace_id(1);
-        let params = TabCreateAgentParams {
+        let mut params = TabCreateAgentParams {
             workspace_id: workspace_id.clone(),
+            expected_checkout: None,
             kind: "opencode".into(),
             args: vec!["--model".into(), "test/model".into()],
         };
@@ -567,6 +616,7 @@ mod tests {
             is_linked_worktree: true,
         };
         app.state.workspaces[1].worktree_space = Some(space.clone());
+        params.expected_checkout = app.workspace_info(1).worktree;
         app.pending_restored_worktree_spaces
             .push((workspace_id.clone(), space));
         assert_eq!(
@@ -581,6 +631,10 @@ mod tests {
             "worktree_operation_in_progress"
         );
         app.pending_api_worktree_removes.clear();
+        let membership = app.state.workspaces[1].worktree_space.take();
+        let stale = app.handle_tab_create_agent("stale".into(), params.clone(), Some(7));
+        assert!(stale.contains("checkout_changed"));
+        app.state.workspaces[1].worktree_space = membership;
         assert_eq!(app.state.active, Some(0));
         assert_eq!(app.state.terminals.len(), 2);
         assert!(app.pending_tab_auto_start_agents.is_empty());
@@ -610,6 +664,7 @@ mod tests {
         assert_eq!(pending.kind, crate::detect::Agent::OpenCode);
         let launch = pending.explicit.as_ref().unwrap();
         assert_eq!(&launch.terminal_id, terminal_id);
+        assert_eq!(launch.cwd, checkout.canonicalize().unwrap());
         assert_eq!(
             launch
                 .args

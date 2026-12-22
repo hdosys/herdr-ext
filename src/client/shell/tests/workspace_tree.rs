@@ -560,6 +560,23 @@ fn single_checkout_project() -> ClientShellSnapshot {
     snap
 }
 
+fn menu_projects() -> ClientShellSnapshot {
+    let mut snap = single_checkout_project();
+    for (id, path) in [("ws_1", "/repo"), ("tests", "/review")] {
+        snap.workspace_checkouts.push((
+            id.into(),
+            crate::api::schema::WorkspaceWorktreeInfo {
+                repo_key: "repo".into(),
+                repo_name: "tools".into(),
+                repo_root: "/repo".into(),
+                checkout_path: path.into(),
+                is_linked_worktree: id == "tests",
+            },
+        ));
+    }
+    snap
+}
+
 fn menu_mouse(state: &mut ClientShellState, kind: MouseEventKind, rect: Rect) -> ClientShellInput {
     state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
         kind,
@@ -572,11 +589,11 @@ fn menu_mouse(state: &mut ClientShellState, kind: MouseEventKind, rect: Rect) ->
 #[test]
 fn project_agent_menu_targets_the_clicked_empty_project_parent_or_checkout() {
     let mut state = shell(&Config::default());
-    let mut snap = single_checkout_project();
+    let mut snap = menu_projects();
     snap.workspaces[3].branch = Some("worktree/review".into());
     snap.agents[0].agent_status = AgentStatus::Blocked;
     state.set_snapshot(Box::new(snap));
-    state.set_endpoint_methods(Some(vec!["tab.create_agent".into()]));
+    state.set_endpoint_methods(Some(vec!["tab.create_project_agent".into()]));
     state.config.agent.args = vec!["--model".into(), "test/model".into()];
     for (id, title) in [("docs", "docs"), ("ws_1", "tools"), ("tests", "review")] {
         state.compose(110, 30).unwrap();
@@ -612,7 +629,8 @@ fn project_agent_menu_targets_the_clicked_empty_project_parent_or_checkout() {
         assert!(endpoint_id.is_local() && state.overlay.is_none() && start.requests.is_empty());
         assert!(
             matches!(&request.method, crate::api::schema::Method::TabCreateAgent(p)
-            if p.workspace_id == id && p.kind == "opencode" && p.args == ["--model", "test/model"])
+            if p.workspace_id == id && p.kind == "opencode" && p.args == ["--model", "test/model"]
+               && p.expected_checkout.as_ref() == state.snapshot.as_ref().unwrap().workspace_checkout(id))
         );
         let release = menu_mouse(&mut state, MouseEventKind::Up(MouseButton::Left), first);
         assert!(release.actions.is_empty() && release.requests.is_empty());
@@ -622,8 +640,8 @@ fn project_agent_menu_targets_the_clicked_empty_project_parent_or_checkout() {
 #[test]
 fn project_agent_menu_keyboard_scrolling_escape_and_custom_bindings() {
     let mut state = shell(&Config::default());
-    state.set_snapshot(Box::new(single_checkout_project()));
-    state.set_endpoint_methods(Some(vec!["tab.create_agent".into()]));
+    state.set_snapshot(Box::new(menu_projects()));
+    state.set_endpoint_methods(Some(vec!["tab.create_project_agent".into()]));
     state.config.agent.kind = "codex".into();
     state.compose(110, 30).unwrap();
     for key in [b"\x02".as_slice(), b"w", b"m"] {
@@ -654,7 +672,7 @@ fn project_agent_menu_keyboard_scrolling_escape_and_custom_bindings() {
 
     let mut bound = shell(&toml::from_str("[keys]\nnavigate_pane_down = 'm'").unwrap());
     bound.set_endpoint_methods(Some(vec![
-        "tab.create_agent".into(),
+        "tab.create_project_agent".into(),
         "pane.focus_direction".into(),
     ]));
     bound.compose(110, 30).unwrap();
@@ -671,7 +689,14 @@ fn project_agent_menu_keyboard_scrolling_escape_and_custom_bindings() {
 #[test]
 fn project_agent_menu_does_not_guess_capabilities_or_retarget_a_stale_request() {
     let mut state = shell(&Config::default());
-    for methods in [None, Some(vec!["tab.create".into(), "agent.start".into()])] {
+    for methods in [
+        None,
+        Some(vec![
+            "tab.create".into(),
+            "agent.start".into(),
+            "tab.create_agent".into(),
+        ]),
+    ] {
         state.set_endpoint_methods(methods);
         state.open_workspace_context_menu("ws_1".into(), 1, 2);
         let Some(ClientShellOverlay::ContextMenu(menu)) = &state.overlay else {
@@ -684,12 +709,20 @@ fn project_agent_menu_does_not_guess_capabilities_or_retarget_a_stale_request() 
             .iter()
             .all(|i| i.action != ClientContextMenuAction::NewAgent));
     }
-    for change in ["config", "capability", "generation", "boot", "removed"] {
+    for change in [
+        "config",
+        "capability",
+        "generation",
+        "boot",
+        "removed",
+        "checkout",
+        "membership",
+    ] {
         let mut state = shell(&Config::default());
-        state.set_snapshot(Box::new(mixed_projects()));
-        state.set_endpoint_methods(Some(vec!["tab.create_agent".into()]));
-        state.open_workspace_context_menu("docs".into(), 1, 2);
-        let mut snap = mixed_projects();
+        state.set_snapshot(Box::new(menu_projects()));
+        state.set_endpoint_methods(Some(vec!["tab.create_project_agent".into()]));
+        state.open_workspace_context_menu("tests".into(), 1, 2);
+        let mut snap = menu_projects();
         snap.revision += 1;
         match change {
             "config" => state.config.agent.args.push("--changed".into()),
@@ -703,8 +736,17 @@ fn project_agent_menu_does_not_guess_capabilities_or_retarget_a_stale_request() 
                 snap.boot_id = "new-server".into();
                 state.set_snapshot(Box::new(snap));
             }
+            "checkout" => {
+                snap.workspace_checkouts[1].1.checkout_path = "/changed".into();
+                state.set_snapshot(Box::new(snap));
+            }
+            "membership" => {
+                snap.workspaces[3].worktree = None;
+                snap.workspace_checkouts.pop();
+                state.set_snapshot(Box::new(snap));
+            }
             _ => {
-                snap.workspaces.retain(|ws| ws.workspace_id != "docs");
+                snap.workspaces.retain(|ws| ws.workspace_id != "tests");
                 state.set_snapshot(Box::new(snap));
             }
         }
@@ -731,7 +773,7 @@ fn project_agent_menu_only_uses_the_active_machine_and_reveals_its_confirmed_tab
     let mut snap = project();
     snap.boot_id = "remote".into();
     state.set_endpoint_snapshot(&id, Box::new(snap));
-    state.set_endpoint_methods_for(&id, Some(vec!["tab.create_agent".into()]));
+    state.set_endpoint_methods_for(&id, Some(vec!["tab.create_project_agent".into()]));
     state.compose(110, 30).unwrap();
     for key in [b"\x02".as_slice(), b"w", b"\x1b[B", b"m"] {
         assert!(state.handle_input_bytes(key).actions.is_empty());

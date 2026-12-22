@@ -315,7 +315,7 @@ impl App {
                 let Some(runtime) = self.terminal_runtimes.get(terminal_id) else {
                     continue;
                 };
-                if available_shell_name(runtime).is_some() {
+                if runtime.allows_reload_launch() && available_shell_name(runtime).is_some() {
                     eligible_tabs.push((ws_idx, tab_idx));
                 }
             }
@@ -425,15 +425,38 @@ impl App {
                     continue;
                 }
             }
-            if !available_shell_name(runtime).is_some_and(|shell_name| {
-                crate::platform::initial_pane_shell_ready_for_input(
-                    &shell_name,
-                    runtime.content_seq() > 0,
-                    runtime.has_reported_cwd(),
-                )
-            }) {
+            let Some(shell_name) = available_shell_name(runtime) else {
                 self.pending_tab_auto_start_agents.push(pending);
                 continue;
+            };
+            if !crate::platform::initial_pane_shell_ready_for_input(
+                &shell_name,
+                runtime.content_seq() > 0,
+                runtime.has_reported_cwd(),
+            ) {
+                self.pending_tab_auto_start_agents.push(pending);
+                continue;
+            }
+            if let Some(launch) = &pending.explicit {
+                if !project_shell_ready(runtime, &shell_name, &launch.cwd) {
+                    self.pending_tab_auto_start_agents.push(pending);
+                    continue;
+                }
+                if self.state.workspaces[ws_idx].worktree_space() != launch.membership.as_ref()
+                    || self
+                        .pending_api_worktree_removes
+                        .contains_key(&self.state.workspaces[ws_idx].id)
+                    || self
+                        .pending_api_worktree_remove_paths
+                        .contains_key(&launch.cwd)
+                    || !project_shell_in_directory(runtime, &launch.cwd)
+                {
+                    self.report_tab_agent_failure(
+                        &pending,
+                        "The checkout or shell directory changed. No command was sent.",
+                    );
+                    continue;
+                }
             }
 
             // Restored agents retain their names, but internal pane numbers can
@@ -468,6 +491,11 @@ impl App {
             }
             match started {
                 Ok((agent, _)) => {
+                    if pending.explicit.is_some() {
+                        if let Some(runtime) = self.terminal_runtimes.get(&terminal_id) {
+                            runtime.project_launch_submitted();
+                        }
+                    }
                     tracing::info!(agent = label, pane_id = %agent.pane_id, "started configured agent in new tab");
                     changed = true;
                 }
@@ -809,6 +837,47 @@ impl App {
     }
 }
 
+fn project_shell_ready(
+    runtime: &crate::terminal::TerminalRuntime,
+    shell_name: &str,
+    cwd: &std::path::Path,
+) -> bool {
+    // Shell process availability plus output alone can be a banner or a
+    // profile waiting for input. Require evidence of the interactive prompt.
+    if runtime.alternate_screen_active() {
+        return false;
+    }
+    if crate::platform::is_powershell_process_name(shell_name) && runtime.has_reported_cwd()
+        || runtime.bracketed_paste_enabled()
+    {
+        return true;
+    }
+    let prompt = runtime.recent_unwrapped_text_snapshot(8);
+    let line = prompt
+        .text
+        .lines()
+        .next_back()
+        .unwrap_or_default()
+        .trim_end();
+    crate::platform::plain_shell_prompt(shell_name, line, cwd)
+}
+
+fn project_shell_in_directory(
+    runtime: &crate::terminal::TerminalRuntime,
+    cwd: &std::path::Path,
+) -> bool {
+    let same = |path: std::path::PathBuf| path.canonicalize().is_ok_and(|actual| actual == cwd);
+    #[cfg(test)]
+    if runtime.child_pid().is_none() {
+        return std::env::current_dir().is_ok_and(same);
+    }
+    runtime
+        .child_pid()
+        .and_then(crate::platform::pane_process_cwd)
+        .is_some_and(same)
+        && (!runtime.has_reported_cwd() || runtime.cwd().is_some_and(same))
+}
+
 fn available_shell_name(runtime: &crate::terminal::TerminalRuntime) -> Option<String> {
     #[cfg(test)]
     if runtime.child_pid().is_none() {
@@ -1005,7 +1074,15 @@ mod tests {
     #[tokio::test]
     async fn project_agent_start_waits_for_the_original_untouched_shell_and_survives_reload() {
         use crate::terminal::TerminalRuntime;
-        for action in ["ready", "input", "paste", "replace", "timeout"] {
+        for action in [
+            "ready",
+            "input",
+            "paste",
+            "replace",
+            "timeout",
+            "moved",
+            "membership",
+        ] {
             let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
             let config = crate::config::Config::default();
             let mut app = super::App::new(
@@ -1022,6 +1099,7 @@ mod tests {
             app.state.ensure_test_terminals();
             let (runtime, mut input) = TerminalRuntime::test_with_channel(80, 24);
             runtime.reserve_project_launch();
+            runtime.test_process_pty_bytes(b"Startup banner: enter a value: ");
             app.terminal_runtimes.insert(terminal_id.clone(), runtime);
             app.queue_tab_agent(
                 0,
@@ -1029,6 +1107,14 @@ mod tests {
                 crate::detect::Agent::Codex,
                 Some(crate::app::ProjectAgentLaunch {
                     terminal_id: terminal_id.clone(),
+                    cwd: (if action == "moved" {
+                        std::env::temp_dir()
+                    } else {
+                        std::env::current_dir().unwrap()
+                    })
+                    .canonicalize()
+                    .unwrap(),
+                    membership: None,
                     args: vec!["--model".into(), "review".into()],
                     source_client: Some(7),
                 }),
@@ -1044,6 +1130,17 @@ mod tests {
                     .try_send_bytes(bytes::Bytes::from_static(b"draft"))
                     .unwrap(),
                 "paste" => runtime.try_send_paste("draft".into()).unwrap(),
+                "membership" => {
+                    let path = std::env::current_dir().unwrap();
+                    app.state.workspaces[0].worktree_space =
+                        Some(crate::workspace::WorktreeSpaceMembership {
+                            key: "other".into(),
+                            label: "changed".into(),
+                            repo_root: path.clone(),
+                            checkout_path: path,
+                            is_linked_worktree: false,
+                        });
+                }
                 "replace" => {
                     let (other, rx) = TerminalRuntime::test_with_channel(80, 24);
                     app.terminal_runtimes.insert(terminal_id.clone(), other);
@@ -1057,7 +1154,7 @@ mod tests {
             app.terminal_runtimes
                 .get(&terminal_id)
                 .unwrap()
-                .test_process_pty_bytes(b"$ ");
+                .test_process_pty_bytes(b"\r\n$ ");
             let now = if action == "timeout" {
                 app.tab_auto_start_deadline().unwrap()
             } else {
@@ -1081,6 +1178,20 @@ mod tests {
                 ));
             }
             assert!(!app.try_start_tab_auto_start_agents(now));
+            if matches!(
+                action,
+                "input" | "paste" | "moved" | "membership" | "timeout"
+            ) {
+                app.policy.persist_session = true;
+                let mut reload = crate::config::Config::default();
+                for kind in ["opencode", "codex"] {
+                    reload.session.auto_start_agent = Some(kind.into());
+                    app.apply_live_config(&reload, &[], &[], false);
+                    assert!(app.tab_auto_start_agent.is_some());
+                    assert!(app.pending_tab_auto_start_agents.is_empty());
+                }
+                app.policy.persist_session = false;
+            }
             assert!(input.try_recv().is_err());
         }
     }

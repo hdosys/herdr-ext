@@ -131,6 +131,10 @@ pub struct ShellSnapshot {
     pub tab_bar_right_spans: Vec<Vec<StatusSpan>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agent_branches: Vec<AgentBranch>,
+    /// Full membership for actions that must reject a replaced checkout. The
+    /// binary workspace record only describes the group, not the checkout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_checkouts: Vec<(String, crate::api::schema::WorkspaceWorktreeInfo)>,
 }
 
 /// Local to one snapshot. Session identifiers are not sent to attached clients.
@@ -172,6 +176,7 @@ impl From<ClientShellSnapshot> for ShellSnapshot {
             core,
             tab_bar_right_spans: Vec::new(),
             agent_branches: Vec::new(),
+            workspace_checkouts: Vec::new(),
         }
     }
 }
@@ -190,6 +195,16 @@ impl std::ops::DerefMut for ShellSnapshot {
 }
 
 impl ShellSnapshot {
+    pub(crate) fn workspace_checkout(
+        &self,
+        id: &str,
+    ) -> Option<&crate::api::schema::WorkspaceWorktreeInfo> {
+        self.workspace_checkouts
+            .iter()
+            .find(|(ws, _)| ws == id)
+            .map(|(_, checkout)| checkout)
+    }
+
     pub fn status_spans(&self, index: usize) -> Option<&[StatusSpan]> {
         let mut text = self.tab_bar_right.get(index)?.text.as_str();
         let spans = self.tab_bar_right_spans.get(index)?;

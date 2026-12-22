@@ -84,7 +84,7 @@ impl ClientShellState {
             .iter()
             .find(|ep| ep.endpoint_id == self.active_endpoint_id)
             .and_then(|ep| ep.methods.as_ref())
-            .is_some_and(|methods| methods.contains("tab.create_agent"))
+            .is_some_and(|methods| methods.contains("tab.create_project_agent"))
     }
 
     pub(super) fn open_selected_project_menu(&mut self, outcome: &mut ClientShellInput) {
@@ -128,9 +128,10 @@ impl ClientShellState {
         let collapsed = worktree.is_some_and(|worktree| {
             self.group_is_collapsed(&self.active_endpoint_id, &worktree.key)
         });
+        let checkout = snapshot.workspace_checkout(&workspace_id);
         let agent = self
             .navigation_target(&self.active_endpoint_id, &workspace_id)
-            .filter(|_| self.project_agent_available())
+            .filter(|_| self.project_agent_available() && checkout.is_some() == worktree.is_some())
             .map(|target| {
                 let preference = self.config.agent.clone();
                 let label = match crate::detect::parse_agent_label(&preference.kind) {
@@ -145,6 +146,7 @@ impl ClientShellState {
                 };
                 ProjectAgentAction {
                     target,
+                    checkout: checkout.cloned(),
                     project: project.to_owned(),
                     label,
                     preference,
@@ -284,11 +286,17 @@ impl ClientShellState {
     fn new_project_agent(&mut self, action: ProjectAgentAction, outcome: &mut ClientShellInput) {
         use crate::api::schema::{Method, TabCreateAgentParams};
         let ProjectAgentAction {
-            target, preference, ..
+            target,
+            preference,
+            checkout,
+            ..
         } = action;
         if target.endpoint_id != self.active_endpoint_id
             || !self.navigation_target_valid(&target)
             || !self.project_agent_available()
+            || self.snapshot.as_ref().is_none_or(|snapshot| {
+                snapshot.workspace_checkout(&target.workspace_id) != checkout.as_ref()
+            })
         {
             self.receive_endpoint_unavailable(
                 "This project is no longer available. Reopen its menu.".into(),
@@ -317,6 +325,7 @@ impl ClientShellState {
         // shell readiness, OpenCode flags and the one launch in the new tab.
         let method = Method::TabCreateAgent(TabCreateAgentParams {
             workspace_id: target.workspace_id.clone(),
+            expected_checkout: checkout,
             kind: preference.kind,
             args: preference.args,
         });

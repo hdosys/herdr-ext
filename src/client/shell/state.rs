@@ -572,6 +572,7 @@ pub(super) enum ClientContextMenuTarget {
 #[derive(Debug)]
 pub(super) struct ProjectAgentAction {
     pub(super) target: WorkspaceNavigationTarget,
+    pub(super) checkout: Option<crate::api::schema::WorkspaceWorktreeInfo>,
     pub(super) project: String,
     pub(super) label: String,
     pub(super) preference: crate::config::AgentConfig,

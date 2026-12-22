@@ -103,7 +103,7 @@ pub enum Method {
     WorktreeRemove(WorktreeRemoveParams),
     #[serde(rename = "tab.create")]
     TabCreate(TabCreateParams),
-    #[serde(rename = "tab.create_agent")]
+    #[serde(rename = "tab.create_project_agent")]
     TabCreateAgent(TabCreateAgentParams),
     #[serde(rename = "tab.list")]
     TabList(TabListParams),
