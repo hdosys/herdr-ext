@@ -561,6 +561,43 @@ fn single_checkout_project() -> ClientShellSnapshot {
 }
 
 #[test]
+fn right_controls_stay_aligned_when_the_scrollbar_appears() {
+    let mut state = shell(&Config::default());
+    state.set_snapshot(Box::new(single_checkout_project()));
+    for width in [26, 42] {
+        state.sidebar_width = width;
+        for height in [30, 7] {
+            let frame = state.compose(110, height).unwrap();
+            let buffer = frame.to_ratatui_buffer().unwrap();
+            let x = width - 3;
+            let fold = state.hits.agent_folds[0].0;
+            let summary = state.hits.worktree_folds[0].rect;
+            assert_eq!(buffer[(x, 0)].symbol(), "d"); // grouped
+            assert_eq!(buffer[(x, fold.y)].symbol(), "▾");
+            assert_eq!(buffer[(x, summary.y)].symbol(), "▸");
+            assert_eq!(buffer[(x, height - 1)].symbol(), "«");
+            assert_eq!(state.hits.sidebar_divider.x, width - 1);
+            if height == 7 {
+                assert_eq!(state.hits.workspace_scrollbar.x, x + 1);
+                assert_eq!(fold.right(), x + 1);
+                assert_eq!(summary.right(), x + 1);
+            } else {
+                assert!(state.hits.workspace_scrollbar.is_empty());
+                assert_eq!(fold.right(), x + 2);
+                for y in [0, fold.y, summary.y, height - 1] {
+                    assert_eq!(buffer[(x + 1, y)].symbol(), " ");
+                }
+            }
+        }
+    }
+    // At minimum width don't spend a column on padding or hide the count.
+    state.sidebar_width = 18;
+    let rows = frame_rows(&state.compose(110, 30).unwrap());
+    assert!(rows[0].starts_with(" spaces   grouped"));
+    assert!(rows[4].starts_with(" Worktrees    1 ▸"));
+}
+
+#[test]
 fn clicking_an_open_remote_summary_collapses_even_when_preview_was_keeping_it_open() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     state.set_snapshot(Box::new(snapshot()));
@@ -696,7 +733,7 @@ fn project_cue_follows_the_selected_checkout_across_folds_and_machines() {
     let lines = frame_rows(&frame);
     assert_eq!(buffer[(0, 2)].bg, active);
     assert_eq!(buffer[(1, 2)].bg, plain);
-    assert!(lines[4].starts_with("   Worktrees          1 ▸"));
+    assert!(lines[4].starts_with("   Worktrees         1 ▸ "));
     assert!(!state
         .hits
         .workspaces
@@ -824,7 +861,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     state.set_snapshot(Box::new(hidden_task.clone()));
     state.set_pane_surface(surface());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
-    assert!(rows[4].starts_with("   Worktrees        ? 1 ▸"));
+    assert!(rows[4].starts_with("   Worktrees       ? 1 ▸ "));
     assert!(rows[5].contains("waiting") && !rows.iter().any(|r| r.contains("quiet")));
     assert!(rows.iter().any(|r| r.contains("? Need input")));
     assert_eq!(state.hits.workspaces.len(), 2);
@@ -840,7 +877,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     state.set_snapshot(Box::new(hidden_task.clone()));
     let rows = frame_rows(&state.compose(110, 30).unwrap());
     assert!(rows[5].contains("○ Check input") && rows[6].contains("waiting"));
-    assert!(rows[4].starts_with("   Worktrees          1 ▸"));
+    assert!(rows[4].starts_with("   Worktrees         1 ▸ "));
     // The preview is the only reason this idle checkout is still at index 2.
     // Leaving preview before dispatch must not remove or shift that target.
     let jump = state.handle_input_bytes(b"2");
@@ -877,7 +914,7 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
     assert!(expand.repaint && expand.actions.is_empty() && expand.requests.is_empty());
     let rows = frame_rows(&state.compose(110, 30).unwrap());
     assert!(
-        rows[4].starts_with("   Worktrees          ? ▾")
+        rows[4].starts_with("   Worktrees         ? ▾ ")
             && rows.iter().any(|r| r.contains("quiet"))
     );
     assert_eq!(state.hits.workspaces.len(), 3);

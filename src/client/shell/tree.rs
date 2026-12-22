@@ -1133,6 +1133,7 @@ pub(super) fn render(
             Style::default().fg(palette.overlay1),
         );
     }
+    let edge = paint::control_edge(body).min(body.x + width);
     let mut y = body.y;
     for (i, row) in rows.iter().enumerate().skip(*state.workspace_scroll) {
         let height = heights[i].min(body.height);
@@ -1142,6 +1143,7 @@ pub(super) fn render(
         row.paint(
             buffer,
             Rect::new(body.x, y, width, height),
+            edge,
             config,
             state,
             hits,

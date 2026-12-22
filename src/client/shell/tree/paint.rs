@@ -12,26 +12,40 @@ fn task_mark(status: AgentStatus, config: &ClientShellConfig) -> &'static str {
     }
 }
 
+// On roomy trees keep controls in the same column with or without a scrollbar.
+// Only controls use this edge: task text and row backgrounds keep their width.
+pub(super) fn control_edge(content: Rect) -> u16 {
+    content.right() - u16::from(content.width >= 22)
+}
+
 // The number always means how many entries opening the group will reveal.
 // Keep a generous hit area without painting a button or a misleading zero.
 fn fold_control(
     buffer: &mut Buffer,
-    area: Rect,
-    hidden: usize,
-    folded: bool,
+    mut area: Rect,
+    edge: u16,
+    hidden: Option<usize>,
     status: AgentStatus,
     config: &ClientShellConfig,
     bg: Color,
 ) -> Rect {
+    let hit_end = area.right();
+    area.width = area.width.min(edge.saturating_sub(area.x));
     let palette = &config.palette;
     let busy = matches!(
         status,
         AgentStatus::Working | AgentStatus::Blocked | AgentStatus::Done
     );
     let style = Style::default().fg(readable_color(palette.subtext0, palette, bg));
-    put_right_text(buffer, area, area.y, if folded { "▸" } else { "▾" }, style);
+    put_right_text(
+        buffer,
+        area,
+        area.y,
+        if hidden.is_some() { "▸" } else { "▾" },
+        style,
+    );
     let mut width = 1;
-    if folded && hidden > 0 {
+    if let Some(hidden) = hidden.filter(|&n| n > 0) {
         let text = hidden.to_string();
         let digits = display_width(&text);
         if digits + 2 + 2 * u16::from(busy) <= area.width {
@@ -50,8 +64,11 @@ fn fold_control(
             Style::default().fg(task_color(status, palette, bg)),
         );
     }
-    let width = width.max(3).min(area.width);
-    Rect::new(area.right() - width, area.y, width, 1)
+    // Include the inset in the hit target, but never the track or divider.
+    let width = (width + (hit_end - area.right()))
+        .max(3)
+        .min(hit_end - area.x);
+    Rect::new(hit_end - width, area.y, width, 1)
 }
 
 pub(super) fn chrome(
@@ -74,7 +91,10 @@ pub(super) fn chrome(
         crate::config::AgentPanelSortConfig::Spaces => "grouped",
         crate::config::AgentPanelSortConfig::Priority => "priority",
     });
-    let sort_width = display_width(sort).min(area.width.saturating_sub(display_width(header) + 1));
+    let edge = control_edge(area);
+    let available = area.width.saturating_sub(display_width(header) + 1);
+    let sort_width = display_width(sort).min(available);
+    let inset = (area.right() - edge).min(available - sort_width);
     put_text(
         buffer,
         area.x,
@@ -83,12 +103,17 @@ pub(super) fn chrome(
         header,
         muted.add_modifier(Modifier::BOLD),
     );
-    let sort_rect = Rect::new(area.right() - sort_width, area.y, sort_width, 1);
+    let sort_rect = Rect::new(
+        area.right() - sort_width - inset,
+        area.y,
+        sort_width + inset,
+        1,
+    );
     put_text(
         buffer,
         sort_rect.x,
         sort_rect.y,
-        sort_rect.width,
+        sort_width,
         &crate::ui::truncate_end(sort, sort_width.into()),
         muted.fg(readable_color(palette.accent, palette, palette.sidebar_bg)),
     );
@@ -109,7 +134,7 @@ pub(super) fn chrome(
         );
     }
     let y = area.bottom() - 1;
-    hits.sidebar_toggle = Rect::new(area.right() - 1, y, 1, 1);
+    hits.sidebar_toggle = Rect::new(edge - 1, y, area.right() - edge + 1, 1);
     put_text(buffer, hits.sidebar_toggle.x, y, 1, "«", muted);
     if !config.mouse_capture {
         return;
@@ -117,7 +142,7 @@ pub(super) fn chrome(
     let attention = active.is_some_and(global_menu::global_menu_attention);
     let menu = if attention { "● menu" } else { "menu" };
     let menu_width = display_width(menu).min(area.width.saturating_sub(2));
-    let right = area.right().saturating_sub(2 + menu_width).max(area.x);
+    let right = edge.saturating_sub(2 + menu_width).max(area.x);
     hits.global_launcher = Rect::new(right, y, menu_width, 1);
     put_text(
         buffer,
@@ -234,6 +259,7 @@ impl Row<'_> {
         &self,
         buffer: &mut Buffer,
         rect: Rect,
+        edge: u16,
         config: &ClientShellConfig,
         state: &ShellRenderState<'_>,
         hits: &mut ShellHitMap,
@@ -306,8 +332,8 @@ impl Row<'_> {
                 let hit = fold_control(
                     buffer,
                     area,
-                    group.hidden,
-                    group.folded,
+                    edge,
+                    group.folded.then_some(group.hidden),
                     group.status,
                     config,
                     palette.sidebar_bg,
@@ -472,8 +498,8 @@ impl Row<'_> {
                     let hit = fold_control(
                         buffer,
                         area,
-                        group.hidden,
-                        group.folded,
+                        edge,
+                        group.folded.then_some(group.hidden),
                         if *count == 0 {
                             *status
                         } else {
@@ -489,7 +515,7 @@ impl Row<'_> {
                         key: repo.key.clone(),
                         folded: group.folded,
                     });
-                    Some((Rect::new(hit.right() - 1, y, 1, 1), repo.key.clone()))
+                    Some((Rect::new(edge - 1, y, 1, 1), repo.key.clone()))
                 });
                 let mut x = area.x + 1;
                 if entry.indented {
@@ -517,7 +543,15 @@ impl Row<'_> {
                 );
                 if *count > 0 && end.saturating_sub(x) >= 5 {
                     let controls = Rect::new(x + 2, y, end - x - 2, 1);
-                    let hit = fold_control(buffer, controls, *count, *folded, *status, config, bg);
+                    let hit = fold_control(
+                        buffer,
+                        controls,
+                        edge,
+                        folded.then_some(*count),
+                        *status,
+                        config,
+                        bg,
+                    );
                     if ep.status == ClientEndpointStatus::Online {
                         hits.agent_folds.push((
                             hit,
@@ -529,13 +563,13 @@ impl Row<'_> {
                 } else if busy && group_toggle.is_none() && end.saturating_sub(x) >= 3 {
                     put_text(
                         buffer,
-                        end - 1,
+                        edge - 1,
                         y,
                         1,
                         task_mark(*status, config),
                         muted.fg(task_color(*status, palette, bg)),
                     );
-                    right = end.saturating_sub(2);
+                    right = edge.saturating_sub(2);
                 }
                 let width = right.saturating_sub(x);
                 let quiet = (!entry.project_has_agents || (entry.indented && *count == 0))
