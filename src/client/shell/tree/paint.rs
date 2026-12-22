@@ -85,6 +85,8 @@ pub(super) fn chrome(
     }
     let palette = &config.palette;
     let muted = Style::default().fg(palette.overlay0);
+    let action = Style::default().fg(readable_color(palette.text, palette, palette.sidebar_bg));
+    let accent = Style::default().fg(readable_color(palette.accent, palette, palette.sidebar_bg));
     let header = if machines { " machines" } else { " spaces" };
     let view = active.and_then(|s| s.agent_view_label.as_deref());
     let sort = view.unwrap_or(match config.agent_panel_sort {
@@ -115,7 +117,7 @@ pub(super) fn chrome(
         sort_rect.y,
         sort_width,
         &crate::ui::truncate_end(sort, sort_width.into()),
-        muted.fg(readable_color(palette.accent, palette, palette.sidebar_bg)),
+        accent,
     );
     if view.is_none() && config.mouse_capture {
         hits.agent_sort_toggle = sort_rect;
@@ -135,7 +137,7 @@ pub(super) fn chrome(
     }
     let y = area.bottom() - 1;
     hits.sidebar_toggle = Rect::new(edge - 1, y, area.right() - edge + 1, 1);
-    put_text(buffer, hits.sidebar_toggle.x, y, 1, "«", muted);
+    put_text(buffer, hits.sidebar_toggle.x, y, 1, "«", action);
     if !config.mouse_capture {
         return;
     }
@@ -150,11 +152,7 @@ pub(super) fn chrome(
         y,
         menu_width,
         menu,
-        if attention {
-            muted.fg(palette.accent)
-        } else {
-            muted
-        },
+        if attention { accent } else { action },
     );
     let new = if machines {
         format!(" new · {}", endpoint_sidebar::active_endpoint_label(state))
@@ -169,7 +167,7 @@ pub(super) fn chrome(
         y,
         width,
         &crate::ui::truncate_end(&new, width.into()),
-        muted,
+        action,
     );
 }
 

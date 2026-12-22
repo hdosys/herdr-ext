@@ -1292,6 +1292,35 @@ fn worktree_summary_keeps_active_checkouts_reachable_without_a_fake_focus_target
 }
 
 #[test]
+fn footer_actions_stay_readable_when_the_menu_needs_attention() {
+    let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
+    state.set_pane_surface(surface());
+    for theme in [Palette::catppuccin_latte(), Palette::catppuccin()] {
+        state.config.palette = theme;
+        for attention in [false, true] {
+            let mut snap = project();
+            snap.update_available = None;
+            snap.integration_updates_available = attention;
+            state.set_snapshot(Box::new(snap));
+            let frame = state.compose(106, 20).unwrap();
+            let buffer = frame.to_ratatui_buffer().unwrap();
+            let palette = &state.config.palette;
+            let ink = |rect, text| buffer[cell_symbol_position(&frame, rect, text)].fg;
+            assert_eq!(ink(state.hits.new_workspace, "new"), palette.text);
+            assert_eq!(ink(state.hits.sidebar_toggle, "«"), palette.text);
+            assert_eq!(
+                ink(state.hits.global_launcher, "menu"),
+                if attention {
+                    ink(state.hits.agent_sort_toggle, "grouped")
+                } else {
+                    palette.text
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn task_titles_follow_status_and_keep_focus_and_wrapped_attention_visible() {
     let mut state = ClientShellState::new(ClientShellConfig::from_config(&Config::default()));
     let mut snap = project();
