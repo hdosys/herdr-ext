@@ -85,6 +85,13 @@ one cumulative development state. Documentation and control-plane changes stay i
 the control checkout. Ordinary sessions reopen, coordinate, and work directly in
 that development tree. They do not create a worktree per issue.
 
+For documentation and control changes, verify the delivered commit on local
+`master` in the control checkout and on freshly fetched `origin/master`.
+Checking a linked topic's `HEAD` or `candidate/development` cannot establish
+that the control checkout is current. If `master` is behind, inspect the local
+edits and incoming paths before a fast-forward. Preserve unrelated edits and
+report any blocked integration separately from successful remote publication.
+
 Integrate every coherent completed topic into `candidate/development`, build the
 fixed installer, then run focused checks and push that cumulative branch. An explicit current-user patch or
 release request gates patch-queue promotion, not routine integration of completed
