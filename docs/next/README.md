@@ -92,7 +92,9 @@ The [changelog](https://github.com/hdosys/herdr-ext/blob/master/CHANGELOG.md) re
 
 ### Current development candidate
 
-The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/9e8514535295e11570c87cb5450b8f0f34bbd877) groups agents and live OpenCode tasks under their workspace by default. On each machine, projects with agents come first, separated by a blank line. The rest form a compact list under `No agents` when both groups are present. Idle agents count, even in folded worktrees. Drag projects within a group to reorder them.
+The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/ccef5c00ae50c004cb2f461dc01c3027bb93c86f) groups agents and live OpenCode tasks under their workspace by default. On each machine, projects with agents come first, separated by a blank line. The rest form a compact list under `No agents` when both groups are present. Idle agents count, even in folded worktrees. Drag projects within a group to reorder them.
+
+**Right-click a project or worktree on the active machine and choose `New agent · OpenCode`.** This works under `No agents` too. Check the target in the menu heading. Herdr opens a new tab there and starts your preferred `[agent]` once, even with automatic startup enabled. Existing terminals stay open. The action requires a matching server. To use the current free shell instead, press `Ctrl+B`, then `o`.
 
 In the tree and **Go to**, project headings are bold and task titles use regular text. Your theme supplies blue for running tasks, red for attention, green for unseen completions and neutral text for idle agents. **Go to** keeps its original order, layout and search.
 
@@ -102,7 +104,7 @@ Click `Worktrees` (`WT` in narrow views) to show all linked workspaces. Even a s
 
 The tree highlights the selected row and marks its project with a narrow strip on the left, including during keyboard previews. When tasks share a tab heading in the same workspace, the tree shows their distinct activities first and keeps the tab name underneath.
 
-With the default bindings, press `Ctrl+B`, then `w`, and select a workspace with `↑`/`↓`. `Space` toggles its tasks, `t` toggles the parent project's worktrees and `Enter` focuses the selection. `Page Up`, `Page Down`, `Home` and `End` scroll the tree.
+With the default bindings, press `Ctrl+B`, then `w`, and select a workspace with `↑`/`↓`. Press `m` to open its menu, then `Enter` to start the agent or `Esc` to cancel. In the tree itself, `Space` toggles tasks, `t` toggles the parent project's worktrees and `Enter` focuses the selection. `Page Up`, `Page Down`, `Home` and `End` scroll the tree.
 
 Drag the sidebar divider to expand either layout to **64 columns** by default. The starting width remains 26. If you already set `sidebar_max_width` under `[ui]`, your value takes precedence.
 

@@ -234,12 +234,32 @@ Neither the section divider nor group summaries take a focus index. A combined
 checkout row retains its workspace identity for navigation and context menus and
 its real pane target for agent focus. Resolve shortcuts before clearing a preview.
 
+The project menu captures the endpoint, connection generation, server boot,
+workspace ID, checkout membership and client agent preference. Recheck them
+before dispatch. The optional JSON `workspace_checkouts` projection carries
+checkout identity without changing the binary workspace record. Send only the
+advertised `tab.create_project_agent` request. Splitting it into `tab.create`
+and `agent.start` would race automatic startup and shell readiness.
+
+`src/app/api/tabs.rs` checks the stable ID and checkout precondition, resolves
+the directory on the server and uses ordinary tab creation. Only the requesting
+shell client follows that tab. `TabCreated` confirms creation, not agent readiness.
+`src/app/agents.rs` queues the explicit launch instead of automatic startup,
+then checks the original terminal, prompt evidence, live directory and checkout
+before managed submission. Bracketed paste mode alone is not a prompt. Input
+invalidates the reservation and prevents reload from submitting a different
+command into the draft. Delayed failures use the requesting client's existing
+`ClientShellError` path, independent of optional background notifications.
+
 `WorktreeGroup` records the number of linked workspaces omitted after visibility
 filtering. Keep it separate from the explicit fold state: focus or preview can
 retain the last child. `tree/paint.rs` uses the same right-aligned disclosure
-for tasks and checkouts. Mouse clicks use the displayed fold state, even when
-mouse-down cancels a remote preview. The selected row owns the highlight; only
-its unique project on that endpoint gets the parent strip. Tree scroll metrics
+for tasks and checkouts. Its `control_edge` reserves one column for the scroll
+track at 22 or more content columns. The padding remains clickable, but the
+track and divider do not activate the disclosure. Mouse clicks use the displayed
+fold state even when mouse-down cancels a remote preview. The selected row owns
+the highlight. Only its unique project on that endpoint gets the parent strip.
+Tree scroll metrics
 record the offset of a visible selection independently of transient mouse hits.
 On regrouping or checkout activity changes, reveal it only if the user hasn't
 scrolled away.

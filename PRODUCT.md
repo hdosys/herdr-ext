@@ -388,11 +388,29 @@ before `▸` counts only the entries that opening the list will reveal. Open lis
 and groups with nothing hidden show no number. A separate status mark summarizes
 the whole group. For example, `? 4 ▸` on a task list means four hidden entries
 and a request for input. On a worktree list, `? 1 ▸` can mean one visible checkout
-needs input and one other checkout is hidden.
+needs input and one other checkout is hidden. At the default width and wider,
+the arrows stay in the same column when the scrollbar appears. In a narrow
+sidebar the scrollbar can take the last column instead of hiding the count.
+
+Right-click a project or linked checkout on the active machine, including a
+project under `No agents`. With a supporting server the first action is
+`New agent · OpenCode` or the agent selected by the client's `[agent]` settings.
+The menu names the target and puts close and delete actions last. Use the arrow
+keys or mouse wheel to reach actions in short windows. `Esc` cancels.
+
+Choosing **New agent** opens and focuses a new tab in that project or checkout,
+regardless of the usual `new_cwd` policy. It requests one managed launch instead
+of also starting the session's automatic agent. The existing terminals are not
+reused. If you type or paste into the new shell before it is ready, Herdr cancels
+the launch and leaves your input alone. Check the error notice before retrying.
+The agent must be installed on the selected machine. Older servers omit this
+action. `Ctrl+B`, then `o` still starts an agent in the current free shell.
 
 In workspace navigation (default `Ctrl+B`, then `w`), use `↑`/`↓` to select a
 workspace, `Space` to toggle its tasks, `t` on a parent to toggle its worktrees,
-and `Enter` to focus. `Page Up`, `Page Down`, `Home` and `End` scroll the tree
+and `Enter` to focus. In the desktop tree, `m` opens the selected workspace's
+menu without switching focus. Confirm a different machine with `Enter` first.
+`Page Up`, `Page Down`, `Home` and `End` scroll the tree
 without changing the selection. Configured bindings take precedence. To restore
 separate Spaces and Agents panels, set `layout = "classic"` under `[ui.sidebar]`
 and reload the client configuration. Removing the setting restores the tree.

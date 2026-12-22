@@ -31,6 +31,12 @@ configuration repository.
   an unintended move between sections. For disclosures, keep one checkout visible
   while another folds and change its status during a keyboard preview. Static
   frames missed an inverted remote click and a selection pushed off screen.
+  For project launches, compare the actual foreground executable, arguments and
+  directory with the selected row. A server-only PATH override did not select a
+  test command on Windows. Check the input screen separately: a new OpenCode
+  process was visible before its first-run dependency setup finished. Exercise
+  failure delivery with default notifications and a machine switch. A quick
+  read of an asynchronous writer missed an error that a queue barrier exposed.
 
 - **Status: proposed. Reuse verified native inputs for small Candidate changes.**
   A width-only change missed the two-minute goal: 11m47s from first observation
@@ -53,8 +59,11 @@ configuration repository.
   in four seconds. A later Candidate removed its completion stamp after 132s
   but the job reached 258s. `vctip.exe` was still running after the build driver
   exited. Even with warm inputs, a 145s successful build and a 159s successful
-  focused test reached outer deadlines of 325s and 355s respectively. Record
-  the driver's exit separately from the guard's result. Verify job membership
+  focused test reached outer deadlines of 325s and 355s respectively. The
+  sidebar alignment took 22m13s to hand off, including a 314s build inside a
+  525s job. A later 144s build and 129s focused test reached 310s and 260s
+  respectively, both with driver exit 0. Record the driver's exit separately
+  from the guard's result. Verify job membership
   and parentage at that boundary before attributing the delay or changing the
   toolchain. Keep process containment intact and avoid rebuilding an already
   verified package just to diagnose the wait.
