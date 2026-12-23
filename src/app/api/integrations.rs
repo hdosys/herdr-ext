@@ -7,9 +7,13 @@ use crate::app::App;
 use super::responses::{encode_error, encode_success};
 
 impl App {
-    pub(super) fn handle_integration_list(&self, id: String) -> String {
-        let integrations = crate::integration::integration_recommendations()
-            .into_iter()
+    pub(super) fn handle_integration_list(&mut self, id: String) -> String {
+        // External installers can change the files while the server is running.
+        self.state.integration_recommendations = crate::integration::integration_recommendations();
+        let integrations = self
+            .state
+            .integration_recommendations
+            .iter()
             .map(|recommendation| IntegrationInfo {
                 target: recommendation.target,
                 label: recommendation.label.to_owned(),

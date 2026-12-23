@@ -3117,7 +3117,17 @@ impl HeadlessServer {
             }
             response
         } else {
-            self.app.handle_api_request_from(msg.request, source_client)
+            let badge_before = matches!(
+                &msg.request.method,
+                api::schema::Method::IntegrationList(_)
+                    | api::schema::Method::IntegrationInstall(_)
+                    | api::schema::Method::IntegrationUninstall(_)
+            )
+            .then(|| self.app.state.integration_updates_available());
+            let response = self.app.handle_api_request_from(msg.request, source_client);
+            changed |= badge_before
+                .is_some_and(|before| before != self.app.state.integration_updates_available());
+            response
         };
         if let Some(snapshot) = frozen_alt_screen_read {
             if let Ok(mut success) = serde_json::from_str::<api::schema::SuccessResponse>(&response)

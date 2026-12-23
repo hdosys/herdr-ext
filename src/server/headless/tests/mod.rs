@@ -811,6 +811,56 @@ async fn completion_guard_endpoint_pairs_runtime_completions_with_snapshots() {
 }
 
 #[tokio::test]
+async fn integration_list_refreshes_stale_snapshot_badge_without_repeated_redraws() {
+    let mut server = test_headless_server();
+    // Seed the opposite of the real status without modifying any user integrations.
+    let actual = server.app.state.integration_updates_available();
+    server.app.state.integration_recommendations.clear();
+    if !actual {
+        server.app.state.integration_recommendations.push(
+            crate::integration::IntegrationRecommendation {
+                target: api::schema::IntegrationTarget::Claude,
+                label: "claude",
+                command: "claude",
+                available: true,
+                path: "stale-hook".into(),
+                state: crate::integration::IntegrationStatusKind::Outdated,
+            },
+        );
+    }
+    for expected_change in [true, false] {
+        let (respond_to, rx) = std::sync::mpsc::channel();
+        let changed = server.handle_api_request_with_shutdown_check_inner(
+            api::ApiRequestMessage {
+                request: api::schema::Request {
+                    id: "refresh".into(),
+                    method: api::schema::Method::IntegrationList(
+                        api::schema::EmptyParams::default(),
+                    ),
+                },
+                respond_to,
+                response_write_complete: None,
+            },
+            true,
+            None,
+        );
+        let response: api::schema::SuccessResponse =
+            serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        let api::schema::ResponseResult::IntegrationList { integrations } = response.result else {
+            panic!("expected integrations")
+        };
+        assert_eq!(
+            integrations
+                .iter()
+                .any(|row| row.state == api::schema::IntegrationState::Outdated),
+            actual
+        );
+        assert_eq!(server.app.state.integration_updates_available(), actual);
+        assert_eq!(changed, expected_change);
+    }
+}
+
+#[tokio::test]
 async fn client_shell_endpoint_request_uses_the_selected_connection() {
     let mut server = test_headless_server();
     server.app.state.workspaces = vec![crate::workspace::Workspace::test_new("endpoint")];
