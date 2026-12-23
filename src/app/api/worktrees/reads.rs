@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::api::schema::{Method, Request};
-use crate::app::App;
+use crate::app::{App, WorkspaceStartup};
 use crate::events::{AppEvent, WorktreeReadData, WorktreeReadResult};
 use crate::workspace::{GitSpaceMetadata, WorktreeSpaceMembership};
 
@@ -147,7 +147,7 @@ impl App {
                 true,
                 params.trust_repository,
             ),
-            Method::WorktreeOpen(params) => {
+            Method::WorktreeOpen(params) | Method::WorktreeOpenShell(params) => {
                 if params.path.is_some() == params.branch.is_some() {
                     let _ = respond_to.send(encode_error(
                         request.id,
@@ -197,7 +197,9 @@ impl App {
                             trust_repository,
                         )
                         .map_err(|err| ApiFailure::new("worktree_list_failed", err))?;
-                        if let Method::WorktreeOpen(params) = &request.method {
+                        if let Method::WorktreeOpen(params) | Method::WorktreeOpenShell(params) =
+                            &request.method
+                        {
                             entries = vec![find_worktree_entry(
                                 entries,
                                 params.path.clone(),
@@ -276,19 +278,26 @@ impl App {
                     })
                     .or_else(|| self.find_parent_workspace_by_key(&source.repo_key))
                     .or_else(|| self.open_workspace_idx_for_checkout(&source.source_checkout_path));
+                let startup = if matches!(result.request.method, Method::WorktreeOpenShell(_)) {
+                    WorkspaceStartup::ShellOnly
+                } else {
+                    WorkspaceStartup::SessionDefault
+                };
                 match result.request.method {
                     Method::WorktreeList(_) => {
                         self.finish_worktree_list(result.request.id, source, data.entries)
                     }
-                    Method::WorktreeOpen(params) => self.finish_worktree_open(
-                        result.request.id,
-                        params,
-                        source,
-                        data.entries
-                            .into_iter()
-                            .next()
-                            .expect("open discovery selects one worktree"),
-                    ),
+                    Method::WorktreeOpen(params) | Method::WorktreeOpenShell(params) => self
+                        .finish_worktree_open(
+                            result.request.id,
+                            params,
+                            startup,
+                            source,
+                            data.entries
+                                .into_iter()
+                                .next()
+                                .expect("open discovery selects one worktree"),
+                        ),
                     _ => unreachable!("only worktree list/open use background discovery"),
                 }
             }

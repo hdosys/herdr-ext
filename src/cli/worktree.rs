@@ -2,6 +2,9 @@ use crate::api::schema::{
     WorktreeCreateParams, WorktreeListParams, WorktreeOpenParams, WorktreeRemoveParams,
 };
 
+const CREATE_USAGE: &str = "herdr worktree create [--workspace ID | --cwd PATH] [--branch NAME] [--base REF] [--path PATH] [--label TEXT] [--focus] [--no-focus] [--no-auto-start-agent] [--trust-repository]";
+const OPEN_USAGE: &str = "herdr worktree open [--workspace ID | --cwd PATH] (--path PATH | --branch NAME) [--label TEXT] [--focus] [--no-focus] [--no-auto-start-agent] [--trust-repository]";
+
 // Worktree output is always JSON. The parsers retain `--json` as a hidden compatibility no-op.
 pub(super) fn run_worktree_command(args: &[String]) -> std::io::Result<i32> {
     let Some(subcommand) = args.first().map(|arg| arg.as_str()) else {
@@ -80,6 +83,7 @@ fn worktree_create(args: &[String]) -> std::io::Result<i32> {
     let mut path = None;
     let mut label = None;
     let mut focus = false;
+    let mut no_auto_start_agent = false;
     let mut trust_repository = false;
 
     let mut index = 0;
@@ -141,6 +145,10 @@ fn worktree_create(args: &[String]) -> std::io::Result<i32> {
                 focus = false;
                 index += 1;
             }
+            "--no-auto-start-agent" => {
+                no_auto_start_agent = true;
+                index += 1;
+            }
             "--trust-repository" => {
                 trust_repository = true;
                 index += 1;
@@ -153,22 +161,23 @@ fn worktree_create(args: &[String]) -> std::io::Result<i32> {
         }
     }
     if workspace_id.is_some() && cwd.is_some() {
-        eprintln!(
-            "usage: herdr worktree create [--workspace ID | --cwd PATH] [--branch NAME] [--base REF] [--path PATH] [--label TEXT] [--focus] [--no-focus] [--trust-repository]"
-        );
+        eprintln!("usage: {CREATE_USAGE}");
         return Ok(2);
     }
 
-    super::runtime::worktree_create(WorktreeCreateParams {
-        workspace_id,
-        cwd,
-        branch,
-        base,
-        path,
-        label,
-        focus,
-        trust_repository,
-    })
+    super::runtime::worktree_create(
+        WorktreeCreateParams {
+            workspace_id,
+            cwd,
+            branch,
+            base,
+            path,
+            label,
+            focus,
+            trust_repository,
+        },
+        no_auto_start_agent,
+    )
 }
 
 fn worktree_open(args: &[String]) -> std::io::Result<i32> {
@@ -178,6 +187,7 @@ fn worktree_open(args: &[String]) -> std::io::Result<i32> {
     let mut branch = None;
     let mut label = None;
     let mut focus = false;
+    let mut no_auto_start_agent = false;
     let mut trust_repository = false;
 
     let mut index = 0;
@@ -231,6 +241,10 @@ fn worktree_open(args: &[String]) -> std::io::Result<i32> {
                 focus = false;
                 index += 1;
             }
+            "--no-auto-start-agent" => {
+                no_auto_start_agent = true;
+                index += 1;
+            }
             "--trust-repository" => {
                 trust_repository = true;
                 index += 1;
@@ -242,28 +256,23 @@ fn worktree_open(args: &[String]) -> std::io::Result<i32> {
             }
         }
     }
-    if workspace_id.is_some() && cwd.is_some() {
-        eprintln!(
-            "usage: herdr worktree open [--workspace ID | --cwd PATH] (--path PATH | --branch NAME) [--label TEXT] [--focus] [--no-focus] [--trust-repository]"
-        );
-        return Ok(2);
-    }
-    if path.is_some() == branch.is_some() {
-        eprintln!(
-            "usage: herdr worktree open [--workspace ID | --cwd PATH] (--path PATH | --branch NAME) [--label TEXT] [--focus] [--no-focus] [--trust-repository]"
-        );
+    if (workspace_id.is_some() && cwd.is_some()) || path.is_some() == branch.is_some() {
+        eprintln!("usage: {OPEN_USAGE}");
         return Ok(2);
     }
 
-    super::runtime::worktree_open(WorktreeOpenParams {
-        workspace_id,
-        cwd,
-        path,
-        branch,
-        label,
-        focus,
-        trust_repository,
-    })
+    super::runtime::worktree_open(
+        WorktreeOpenParams {
+            workspace_id,
+            cwd,
+            path,
+            branch,
+            label,
+            focus,
+            trust_repository,
+        },
+        no_auto_start_agent,
+    )
 }
 
 fn worktree_remove(args: &[String]) -> std::io::Result<i32> {
@@ -313,13 +322,12 @@ fn worktree_remove(args: &[String]) -> std::io::Result<i32> {
 fn print_worktree_help() {
     eprintln!("herdr worktree commands:");
     eprintln!("  herdr worktree list [--workspace ID | --cwd PATH] [--trust-repository]");
-    eprintln!(
-        "  herdr worktree create [--workspace ID | --cwd PATH] [--branch NAME] [--base REF] [--path PATH] [--label TEXT] [--focus] [--no-focus] [--trust-repository]"
-    );
-    eprintln!(
-        "  herdr worktree open [--workspace ID | --cwd PATH] (--path PATH | --branch NAME) [--label TEXT] [--focus] [--no-focus] [--trust-repository]"
-    );
+    eprintln!("  {CREATE_USAGE}");
+    eprintln!("  {OPEN_USAGE}");
     eprintln!("  herdr worktree remove --workspace ID [--force] [--trust-repository]");
+    eprintln!(
+        "  --no-auto-start-agent  Skip session.auto_start_agent in newly created shells only"
+    );
 }
 
 fn normalize_path_arg(value: &str) -> std::io::Result<String> {

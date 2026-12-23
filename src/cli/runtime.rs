@@ -74,12 +74,28 @@ pub(super) fn worktree_list(params: WorktreeListParams) -> std::io::Result<i32> 
     print_method_response("cli:worktree:list", Method::WorktreeList(params))
 }
 
-pub(super) fn worktree_create(params: WorktreeCreateParams) -> std::io::Result<i32> {
-    print_method_response("cli:worktree:create", Method::WorktreeCreate(params))
+pub(super) fn worktree_create(
+    params: WorktreeCreateParams,
+    no_auto_start_agent: bool,
+) -> std::io::Result<i32> {
+    let method = if no_auto_start_agent {
+        Method::WorktreeCreateShell(params)
+    } else {
+        Method::WorktreeCreate(params)
+    };
+    print_method_response("cli:worktree:create", method)
 }
 
-pub(super) fn worktree_open(params: WorktreeOpenParams) -> std::io::Result<i32> {
-    print_method_response("cli:worktree:open", Method::WorktreeOpen(params))
+pub(super) fn worktree_open(
+    params: WorktreeOpenParams,
+    no_auto_start_agent: bool,
+) -> std::io::Result<i32> {
+    let method = if no_auto_start_agent {
+        Method::WorktreeOpenShell(params)
+    } else {
+        Method::WorktreeOpen(params)
+    };
+    print_method_response("cli:worktree:open", method)
 }
 
 pub(super) fn worktree_remove(params: WorktreeRemoveParams) -> std::io::Result<i32> {

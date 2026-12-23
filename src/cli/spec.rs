@@ -240,6 +240,7 @@ fn worktree_command() -> Command {
                 .arg(option("label", "TEXT"))
                 .arg(flag("focus"))
                 .arg(flag("no-focus"))
+                .arg(flag("no-auto-start-agent"))
                 .arg(flag("trust-repository")),
         )
         .subcommand(
@@ -252,6 +253,7 @@ fn worktree_command() -> Command {
                 .arg(option("label", "TEXT"))
                 .arg(flag("focus"))
                 .arg(flag("no-focus"))
+                .arg(flag("no-auto-start-agent"))
                 .arg(flag("trust-repository")),
         )
         .subcommand(

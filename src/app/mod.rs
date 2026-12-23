@@ -102,6 +102,12 @@ impl AppPolicy {
     };
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkspaceStartup {
+    SessionDefault,
+    ShellOnly,
+}
+
 pub(crate) struct DeferredWorkspaceShell {
     pub(crate) terminal_id: crate::terminal::TerminalId,
     pub(crate) extra_env: Vec<(String, String)>,

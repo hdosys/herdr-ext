@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use super::{
     api_helpers::{pane_agent_status, tab_attention_priority},
-    App, Mode,
+    App, Mode, WorkspaceStartup,
 };
 use crate::api::schema::{EventData, EventEnvelope, EventKind};
 use crate::{config::NewTerminalCwdConfig, workspace::Workspace};
@@ -120,7 +120,12 @@ impl App {
         initial_cwd: PathBuf,
         focus: bool,
     ) -> std::io::Result<usize> {
-        self.create_workspace_with_launch_env(initial_cwd, focus, Vec::new())
+        self.create_workspace_with_launch_env(
+            initial_cwd,
+            focus,
+            Vec::new(),
+            WorkspaceStartup::SessionDefault,
+        )
     }
 
     pub(crate) fn create_workspace_with_launch_env(
@@ -128,6 +133,7 @@ impl App {
         initial_cwd: PathBuf,
         focus: bool,
         extra_env: Vec<(String, String)>,
+        startup: WorkspaceStartup,
     ) -> std::io::Result<usize> {
         let (rows, cols) = self.state.new_pane_size(crate::ui::NewPanePlacement::Alone);
         let (ws, terminal, runtime) = Workspace::new_with_extra_env(
@@ -143,6 +149,9 @@ impl App {
             self.render_dirty.clone(),
             extra_env,
         )?;
+        if startup == WorkspaceStartup::ShellOnly {
+            runtime.skip_auto_start_agent();
+        }
         self.terminal_runtimes.insert(terminal.id.clone(), runtime);
         self.state.terminals.insert(terminal.id.clone(), terminal);
         self.state.workspaces.push(ws);
@@ -156,7 +165,9 @@ impl App {
             self.state.switch_workspace(idx);
             self.state.mode = Mode::Terminal;
         }
-        self.queue_tab_auto_start_agent(idx, 0);
+        if startup == WorkspaceStartup::SessionDefault {
+            self.queue_tab_auto_start_agent(idx, 0);
+        }
         self.schedule_session_save();
         Ok(idx)
     }

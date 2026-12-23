@@ -2,10 +2,10 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::api::schema::{
-    EventData, EventEnvelope, EventKind, Request, ResponseResult, WorktreeCreateParams,
+    EventData, EventEnvelope, EventKind, Method, Request, ResponseResult, WorktreeCreateParams,
     WorktreeRemoveParams,
 };
-use crate::app::App;
+use crate::app::{App, WorkspaceStartup};
 use crate::events::{ApiWorktreeAddRequest, ApiWorktreeRemoveRequest, AppEvent};
 
 use super::super::responses::{encode_error, encode_success};
@@ -19,16 +19,29 @@ impl App {
         client_local: bool,
     ) -> bool {
         match request.method {
-            crate::api::schema::Method::WorktreeList(_)
-            | crate::api::schema::Method::WorktreeOpen(_) => {
+            Method::WorktreeList(_) | Method::WorktreeOpen(_) | Method::WorktreeOpenShell(_) => {
                 self.start_api_worktree_read(request, respond_to, client_local);
                 true
             }
-            crate::api::schema::Method::WorktreeCreate(params) => {
-                self.start_api_worktree_create(request.id, params, respond_to);
+            Method::WorktreeCreate(params) => {
+                self.start_api_worktree_create(
+                    request.id,
+                    params,
+                    WorkspaceStartup::SessionDefault,
+                    respond_to,
+                );
                 true
             }
-            crate::api::schema::Method::WorktreeRemove(params) => {
+            Method::WorktreeCreateShell(params) => {
+                self.start_api_worktree_create(
+                    request.id,
+                    params,
+                    WorkspaceStartup::ShellOnly,
+                    respond_to,
+                );
+                true
+            }
+            Method::WorktreeRemove(params) => {
                 self.start_api_worktree_remove(request.id, params, respond_to);
                 true
             }
@@ -101,6 +114,7 @@ impl App {
         &mut self,
         id: String,
         params: WorktreeCreateParams,
+        startup: WorkspaceStartup,
         respond_to: std::sync::mpsc::Sender<String>,
     ) {
         let branch = params
@@ -188,6 +202,7 @@ impl App {
             repo_name: source.repo_name,
             label: params.label,
             focus: params.focus,
+            startup,
             respond_to,
         };
         let source_checkout_path = api_request.source_checkout_path.clone();
@@ -452,7 +467,7 @@ impl App {
             repo_key: api.repo_key,
             repo_name: api.repo_name,
         };
-        if let Err(err) = self.ensure_source_parent_membership(&mut source, true) {
+        if let Err(err) = self.ensure_source_parent_membership(&mut source, true, api.startup) {
             Self::send_api_response(api.respond_to, encode_error(api.id, err.code, err.message));
             return;
         }
@@ -464,7 +479,12 @@ impl App {
                 }
                 (ws_idx, false)
             } else {
-                match self.create_workspace_with_options(result.path.clone(), api.focus) {
+                match self.create_workspace_with_launch_env(
+                    result.path.clone(),
+                    api.focus,
+                    Vec::new(),
+                    api.startup,
+                ) {
                     Ok(ws_idx) => (ws_idx, true),
                     Err(err) => {
                         Self::send_api_response(

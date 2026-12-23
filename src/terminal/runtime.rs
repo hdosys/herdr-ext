@@ -22,6 +22,7 @@ enum ProjectLaunch {
     None,
     Reserved,
     Cancelled,
+    ShellOnly,
 }
 
 impl TerminalRuntime {
@@ -49,8 +50,14 @@ impl TerminalRuntime {
         self.1.set(ProjectLaunch::None);
     }
 
-    // Neither a pending action nor a draft that cancelled it may turn into
-    // a different automatic command when session settings are reloaded.
+    // Keep an explicit opt-out local to this live shell, even across a config
+    // reload. It neither claims the terminal nor prevents a manual start.
+    pub(crate) fn skip_auto_start_agent(&self) {
+        self.1.set(ProjectLaunch::ShellOnly);
+    }
+
+    // A pending action, cancelled draft or shell-only request must never
+    // turn into an automatic command when session settings are reloaded.
     pub(crate) fn allows_reload_launch(&self) -> bool {
         self.1.get() == ProjectLaunch::None
     }

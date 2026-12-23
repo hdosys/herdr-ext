@@ -4,7 +4,7 @@ use crate::api::schema::{
     EventData, EventEnvelope, EventKind, ResponseResult, WorktreeInfo, WorktreeOpenParams,
     WorktreeSourceInfo,
 };
-use crate::app::App;
+use crate::app::{App, WorkspaceStartup};
 
 use super::responses::{encode_error, encode_success};
 
@@ -70,6 +70,7 @@ impl App {
         &mut self,
         id: String,
         params: WorktreeOpenParams,
+        startup: WorkspaceStartup,
         mut source: WorktreeSource,
         entry: crate::worktree::ExistingWorktree,
     ) -> String {
@@ -93,11 +94,14 @@ impl App {
         let target_is_source = canonical_path == canonical_source;
         let already_open = self.open_workspace_idx_for_checkout(&canonical_path);
         let defer_source_created_event = target_is_source && already_open.is_none();
-        let created_source_workspace =
-            match self.ensure_source_parent_membership(&mut source, !defer_source_created_event) {
-                Ok(created) => created,
-                Err(err) => return encode_error(id, err.code, err.message),
-            };
+        let created_source_workspace = match self.ensure_source_parent_membership(
+            &mut source,
+            !defer_source_created_event,
+            startup,
+        ) {
+            Ok(created) => created,
+            Err(err) => return encode_error(id, err.code, err.message),
+        };
         let (ws_idx, created_workspace) = if let Some(ws_idx) = already_open {
             if params.focus {
                 self.state.switch_workspace(ws_idx);
@@ -112,7 +116,12 @@ impl App {
             }
             (ws_idx, created_source_workspace)
         } else {
-            match self.create_workspace_with_options(entry.path.clone(), params.focus) {
+            match self.create_workspace_with_launch_env(
+                entry.path.clone(),
+                params.focus,
+                Vec::new(),
+                startup,
+            ) {
                 Ok(ws_idx) => (ws_idx, true),
                 Err(err) => return encode_error(id, "worktree_open_failed", err.to_string()),
             }
@@ -344,6 +353,7 @@ impl App {
         &mut self,
         source: &mut WorktreeSource,
         emit_created_event: bool,
+        startup: WorkspaceStartup,
     ) -> Result<bool, ApiFailure> {
         if source.workspace_idx.is_none() {
             source.workspace_idx = self.find_parent_workspace_by_key(&source.repo_key);
@@ -351,7 +361,12 @@ impl App {
         let mut created_parent = false;
         if source.workspace_idx.is_none() {
             let ws_idx = self
-                .create_workspace_with_options(source.source_checkout_path.clone(), false)
+                .create_workspace_with_launch_env(
+                    source.source_checkout_path.clone(),
+                    false,
+                    Vec::new(),
+                    startup,
+                )
                 .map_err(|err| ApiFailure::new("worktree_open_failed", err.to_string()))?;
             source.workspace_idx = Some(ws_idx);
             created_parent = true;
@@ -775,6 +790,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn worktree_shell_only_skips_startup_for_new_roots_not_all_background_requests() {
+        use crate::api::schema::Method;
+
+        let repo = create_committed_repo("shell-only-source");
+        let checkout = unique_temp_path("shell-only-checkout");
+        let open = WorktreeOpenParams {
+            cwd: Some(repo.display().to_string()),
+            path: Some(checkout.display().to_string()),
+            ..Default::default()
+        };
+        let create = WorktreeCreateParams {
+            cwd: open.cwd.clone(),
+            path: open.path.clone(),
+            branch: Some("writer".into()),
+            ..Default::default()
+        };
+        // Fresh runtime each time: opening the checkout must also honor the
+        // request when neither the linked workspace nor its parent is open.
+        for (method, automatic) in [
+            (Method::WorktreeCreateShell(create), false),
+            (Method::WorktreeOpenShell(open.clone()), false),
+            (Method::WorktreeOpen(open), true),
+        ] {
+            let mut app = test_app();
+            app.tab_auto_start_agent = Some(crate::detect::Agent::OpenCode);
+            let response = run_deferred_api_request(
+                &mut app,
+                Request {
+                    id: "req".into(),
+                    method,
+                },
+            );
+            let _: SuccessResponse =
+                serde_json::from_str(&response).unwrap_or_else(|_| panic!("{response}"));
+            assert_eq!(app.terminal_runtimes.len(), 2);
+            // test_shell is not an interactive shell, so normal startup waits.
+            assert_eq!(
+                app.pending_tab_auto_start_agents.len(),
+                if automatic { 2 } else { 0 }
+            );
+            for (_, runtime) in app.terminal_runtimes.drain() {
+                assert_eq!(runtime.allows_reload_launch(), automatic);
+                runtime.shutdown();
+            }
+        }
+        let remove = crate::worktree::build_worktree_remove_command(&repo, &checkout, false, false);
+        crate::worktree::run_worktree_command(&remove).unwrap();
+        std::fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[tokio::test]
     async fn api_worktree_create_opens_workspace_and_marks_membership() {
         let repo = create_committed_repo("api-worktree-create-repo");
         let worktree_root = unique_temp_path("api-worktree-create-root");
@@ -1183,6 +1249,7 @@ mod tests {
                 repo_name: "herdr".into(),
                 label: None,
                 focus: false,
+                startup: WorkspaceStartup::SessionDefault,
                 respond_to,
             }),
             result: Ok(()),

@@ -97,8 +97,13 @@ pub enum Method {
     WorktreeList(WorktreeListParams),
     #[serde(rename = "worktree.create")]
     WorktreeCreate(WorktreeCreateParams),
+    // A server that predates the opt-out must reject it, not ignore a new field.
+    #[serde(rename = "worktree.create_shell")]
+    WorktreeCreateShell(WorktreeCreateParams),
     #[serde(rename = "worktree.open")]
     WorktreeOpen(WorktreeOpenParams),
+    #[serde(rename = "worktree.open_shell")]
+    WorktreeOpenShell(WorktreeOpenParams),
     #[serde(rename = "worktree.remove")]
     WorktreeRemove(WorktreeRemoveParams),
     #[serde(rename = "tab.create")]

@@ -310,7 +310,8 @@ impl HeadlessServer {
                 .map(|request| &mut request.respond_to),
             AppEvent::WorktreeReadFinished(result)
                 if matches!(&result.request.method,
-                api::schema::Method::WorktreeOpen(params) if params.focus) =>
+                api::schema::Method::WorktreeOpen(params)
+                | api::schema::Method::WorktreeOpenShell(params) if params.focus) =>
             {
                 Some(&mut result.respond_to)
             }

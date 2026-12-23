@@ -238,7 +238,9 @@ impl HeadlessServer {
                 | Method::WorkspaceClose(_)
                 | Method::WorkspaceCreate(_)
                 | Method::WorktreeCreate(_)
+                | Method::WorktreeCreateShell(_)
                 | Method::WorktreeOpen(_)
+                | Method::WorktreeOpenShell(_)
                 | Method::WorktreeRemove(_)
         )
     }
@@ -309,7 +311,9 @@ impl HeadlessServer {
                 | Method::WorkspaceCreate(_)
                 | Method::WorkspaceFocus(_)
                 | Method::WorktreeCreate(_)
+                | Method::WorktreeCreateShell(_)
                 | Method::WorktreeOpen(_)
+                | Method::WorktreeOpenShell(_)
                 | Method::WorktreeRemove(_)
         )
     }
