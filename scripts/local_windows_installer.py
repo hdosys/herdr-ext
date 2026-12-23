@@ -1014,7 +1014,8 @@ def prepare(
         print("reused=yes")
         return identity
 
-    temporary = paths.input_root / f".{identity.build_id}.prepare-{uuid.uuid4().hex}"
+    # Keep room for nested ConPTY notices on Windows without long paths enabled.
+    temporary = paths.input_root / f".prepare-{uuid.uuid4().hex}"
     temporary.mkdir()
     try:
         (temporary / "stage").mkdir()
