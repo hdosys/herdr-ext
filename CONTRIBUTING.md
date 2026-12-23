@@ -277,11 +277,18 @@ An incompatible pair stops with its actual compiler diagnostic, without suppress
 automatic tool installation or cache removal. Existing source-matched bundle reuse
 does not repeat this compilation prerequisite.
 
-On Windows, the `STL1000` diagnostic from MSVC 14.52 with Zig 0.16.0 was
-resolved by installing the compatible v143 toolset alongside it. The override
-is a `zig libc` description: `sys_include_dir` and `msvc_lib_dir` select the
-same toolset's headers and x64 libraries. The Windows SDK paths stay unchanged.
-The native probe and the default SIMD build both passed with MSVC 14.44.
+The Windows project profile uses the shared Herdr stack, which installs MSVC
+v143 alongside the default toolset. Zig 0.16 rejects the newer 14.52 headers
+with `STL1000`. The profile selects v143's matching headers and x64 libraries
+in a `zig libc` description, preserves the detected Windows SDK and checks
+the C++ probe before publishing `LIBGHOSTTY_VT_WINDOWS_LIBC`. The override
+does not change the default C++ compiler.
+
+When the maintained source changes its Zig requirement, run
+`python scripts/delta_workflow.py resolve-zig --source <development-worktree>`
+and update the literal `Install-ZigStack` request in `.herdr-sandbox/provision.ps1`.
+The provisioning plan reads literals before installation. The control tree's
+vendored manifest and WinGet's newest compiler can both select the wrong line.
 
 The fresh path validates the completed input bundle once before publishing it,
 then passes that exact bundle directly to the source packager. Do not revalidate
