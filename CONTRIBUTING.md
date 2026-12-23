@@ -277,6 +277,12 @@ An incompatible pair stops with its actual compiler diagnostic, without suppress
 automatic tool installation or cache removal. Existing source-matched bundle reuse
 does not repeat this compilation prerequisite.
 
+On Windows, the `STL1000` diagnostic from MSVC 14.52 with Zig 0.16.0 was
+resolved by installing the compatible v143 toolset alongside it. The override
+is a `zig libc` description: `sys_include_dir` and `msvc_lib_dir` select the
+same toolset's headers and x64 libraries. The Windows SDK paths stay unchanged.
+The native probe and the default SIMD build both passed with MSVC 14.44.
+
 The fresh path validates the completed input bundle once before publishing it,
 then passes that exact bundle directly to the source packager. Do not revalidate
 the original stage before copying it or reopen the just-prepared bundle through
@@ -428,6 +434,14 @@ before another build. Check Git status first. A missing tracked file is not a ca
 entry: preserve unexplained deletions and obtain recovery authority rather than
 patching around them. Candidate's memory and disk preflights stop before compiler
 work; they never terminate processes or delete other sessions' data.
+
+A mapped Windows checkout can deny `CLAUDE.md` symlink creation even when
+guest-local storage supports it. A clean guest-local checkout of the same fork
+can build the exact committed source without changing the mapped checkout.
+The control and development commits must match their respective originals,
+including any unpublished development tip. Check the real relative link to
+`AGENTS.md` as well as clean status. The normal integration, packaging and
+publication gates still apply; the checkout is only a disposable build input.
 
 When compiler diagnostics and the cache contents demonstrate empty dependency
 directories or stale native references, stop every task-owned compiler using that
