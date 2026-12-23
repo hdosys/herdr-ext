@@ -572,7 +572,8 @@ if (-not $outputParentItem.PSIsContainer -or
     throw "Installer output parent is not a regular directory: $outputParent"
 }
 
-$workingRoot = Join-Path $outputParent (".$InstallerOriginalFilename.build-" + [Guid]::NewGuid().ToString("N"))
+# Leave room for deeply nested NSIS assets on Windows PowerShell 5.1.
+$workingRoot = Join-Path $outputParent (".build-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $workingRoot | Out-Null
 $workingRootItem = Get-Item -LiteralPath $workingRoot -Force
 if (-not $workingRootItem.PSIsContainer -or
