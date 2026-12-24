@@ -183,6 +183,13 @@ behavior; code and tests remain the detailed implementation truth.
   Server-side `AppPolicy.persist_session` gates this path. Restored tabs, reattach,
   live handoff, pane split, and existing managed-Agent terminals do not queue it.
   Newly created replacement default workspaces use the same new-root launch owner.
+  Development adds `worktree.create_shell` and `worktree.open_shell` to the public
+  JSON API. They reuse the corresponding parameters, responses and deferred Git
+  operations. Distinct method names prevent an older server from silently ignoring
+  an opt-out and starting the configured Agent. Workspace creation applies the
+  request's startup policy before queueing anything. The live terminal's existing
+  launch gate excludes shell-only roots from reload, without persisting a setting,
+  changing a reused terminal or inferring intent from focus or branch names.
   Unpublished development source allocates automatic names against the existing
   agent registry immediately before managed submission. Internal pane numbers are
   reusable after restore while agent names persist, so a numeric pane-derived name

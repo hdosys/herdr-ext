@@ -216,6 +216,13 @@ tests remain the detailed implementation truth.
   split panes, and restored tabs do not trigger it. A genuinely new default workspace
   replacing the last closed workspace uses the same opt-in setting. Exiting or interrupting the Agent
   returns to the tab's underlying shell, and Herdr never writes the setting.
+- In the development candidate, `herdr worktree create` and `herdr worktree open`
+  accept `--no-auto-start-agent`. Use it for a checkout that needs only a shell.
+  It skips automatic startup in every new root the request creates, including a
+  missing parent workspace. Reloading configuration does not start an Agent in
+  those live shells. Already open workspaces keep their occupants, and manual
+  starts and later tabs work normally. `--no-focus` alone only controls focus.
+  Both the CLI and server must support the option.
 - Managed Agent launch stays in the selected interactive shell and preserves
   exact arguments. Initial start, auto-start, and native session resume share
   the same selected-shell renderer. PowerShell, cmd, Nushell, and Git Bash each

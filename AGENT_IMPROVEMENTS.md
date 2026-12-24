@@ -20,6 +20,14 @@ configuration repository.
 
 ## Proposals
 
+- **Status: proposed. Keep the candidate's source and setup digest together.**
+  A mapped checkout held an installer and one input bundle with different build
+  IDs. Neither the setup version nor the bundle proved which commit the installer
+  came from, so a verified guest build could not safely replace it. Have the
+  existing Candidate owner retain the exact development commit and final setup
+  digest with its current bundle and check both before replacing an older setup.
+  Keep the single output path and preserve mismatches for reconciliation.
+
 - **Status: proposed. Exercise the reported row layout before judging sidebar changes.**
   The default tree looked compact in the Windows console, but a three-row agent
   template repeated the project name and the checkout directory. When the report

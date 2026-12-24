@@ -224,6 +224,11 @@ OpenCode subagent panes. Typing a bare `opencode` command starts OpenCode's inte
 worker transport without that attach endpoint, so use the managed path for this
 integration.
 
+In the unpublished development candidate, add `--no-auto-start-agent` to
+`herdr worktree create` or `herdr worktree open` to leave new shells at the
+prompt. `--no-focus` alone still allows automatic startup. Existing terminals
+are left alone. Both the CLI and the server need this change.
+
 Use **Settings > completion**, or disable completion popups and done sounds without suppressing questions, permission prompts, or errors:
 
 ```toml
