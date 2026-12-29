@@ -229,6 +229,85 @@ fn checkout_wraps(title: &str, label: &str, width: u16) -> bool {
 }
 
 impl Row<'_> {
+    pub(super) fn focused_agent(&self, state: &ShellRenderState<'_>) -> bool {
+        state.selected_workspace_id.is_none()
+            && state.active_endpoint_id == &self.endpoint.endpoint_id
+            && matches!(&self.item, Item::Agent { node, .. } if node.pane.is_some_and(|p| p.focused))
+    }
+
+    pub(super) fn paint_preview(
+        &self,
+        buffer: &mut Buffer,
+        spare: Rect,
+        config: &ClientShellConfig,
+    ) {
+        let Item::Agent {
+            node,
+            label,
+            role: Some(role),
+            custom: None,
+            ..
+        } = &self.item
+        else {
+            return;
+        };
+        let inner = spare.width.saturating_sub(self.indent);
+        let (icon, ..) = guides(node, inner);
+        if spare.height < 2
+            || label.width() + role.width() + 3 <= usize::from(inner.saturating_sub(icon + 2))
+        {
+            return;
+        }
+
+        let palette = &config.palette;
+        let bg = palette.sidebar_bg;
+        let x = spare.x + 1;
+        let width = spare.width.saturating_sub(2);
+        let mut rest = label.as_str();
+        let mut lines = Vec::new();
+        for _ in 0..spare.height.min(4) {
+            let (line, next) = split_title(rest, width);
+            lines.push(line);
+            rest = next;
+            if rest.is_empty() {
+                break;
+            }
+        }
+        if !rest.is_empty() {
+            return;
+        }
+        let meta = lines.len() < usize::from(spare.height.min(4));
+        let bottom = spare.bottom() - u16::from(meta);
+        let start = bottom - lines.len() as u16;
+        let text = Style::default().fg(readable_color(palette.text, palette, bg));
+        for (i, line) in lines.into_iter().enumerate() {
+            put_text(buffer, x, start + i as u16, width, line, text);
+        }
+        if meta {
+            let muted = Style::default().fg(readable_color(palette.subtext0, palette, bg));
+            put_text(
+                buffer,
+                x,
+                bottom,
+                width,
+                &crate::ui::truncate_end(role, width.into()),
+                muted,
+            );
+            let status = node.status();
+            if status != AgentStatus::Unknown
+                && role.width() + 2 + status_text(status).width() <= usize::from(width)
+            {
+                put_right_text(
+                    buffer,
+                    Rect::new(x, bottom, width, 1),
+                    bottom,
+                    status_text(status),
+                    Style::default().fg(task_color(status, palette, bg)),
+                );
+            }
+        }
+    }
+
     pub(super) fn height(&self, width: u16) -> u16 {
         match &self.item {
             Item::Machine | Item::NoAgents | Item::Worktrees(_) => 1,
@@ -700,9 +779,7 @@ impl Row<'_> {
                 detail,
                 custom,
             } => {
-                let focused = active
-                    && node.pane.is_some_and(|agent| agent.focused)
-                    && state.selected_workspace_id.is_none();
+                let focused = self.focused_agent(state);
                 if focused {
                     buffer.set_style(rect, Style::default().bg(palette.active_row_bg));
                 }

@@ -167,6 +167,41 @@ fn task_roles_stay_with_their_own_title_and_target() {
 }
 
 #[test]
+fn clipped_child_uses_only_spare_space_while_focused() {
+    let mut snap = project();
+    let title = "Audit fresh bootstrap dependencies (@explore subagent)";
+    snap.agents[0].title = Some(title.into());
+    snap.agent_branches[0].tasks[0].title = title.into();
+    let mut state = shell(&Config::default());
+    state.sidebar_width = 26;
+    state.set_snapshot(Box::new(snap.clone()));
+    state.compose(106, 20).unwrap();
+    let hits = state.hits.agents.clone();
+    snap.agents[1].focused = false;
+    snap.agents[0].focused = true;
+    snap.focused_pane_id = Some("pane_2".into());
+    state.set_snapshot(Box::new(snap.clone()));
+    let rows = frame_rows(&state.compose(106, 20).unwrap());
+    assert_eq!(hits, state.hits.agents);
+    assert!(rows[4].contains("Audit … (explore)"));
+    assert!(rows[16].starts_with(" Audit fresh bootstrap"));
+    assert!(rows[17].starts_with(" dependencies"));
+    assert!(rows[18].starts_with(" explore") && rows[18].contains("working"));
+    snap.agent_branches[0].tasks[0].status = AgentStatus::Blocked;
+    state.set_snapshot(Box::new(snap));
+    let rows = frame_rows(&state.compose(106, 20).unwrap());
+    assert!(rows[4].contains("? Audit") && rows[18].contains("blocked"));
+    state.sidebar_width = 62;
+    let rows = frame_rows(&state.compose(140, 20).unwrap());
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.contains("dependencies"))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn project_rows_keep_distinct_titles_and_focus_without_repeating_the_workspace() {
     let cfg: Config = toml::from_str(
         r#"

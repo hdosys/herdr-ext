@@ -1162,6 +1162,7 @@ pub(super) fn render(
     }
     let edge = paint::control_edge(body).min(body.x + width);
     let mut y = body.y;
+    let mut preview = None;
     for (i, row) in rows.iter().enumerate().skip(*state.workspace_scroll) {
         let height = heights[i].min(body.height);
         if y.saturating_add(height) > body.bottom() {
@@ -1175,7 +1176,15 @@ pub(super) fn render(
             state,
             hits,
         );
+        if row.focused_agent(state) && row.endpoint.status == ClientEndpointStatus::Online {
+            preview = Some(row);
+        }
         y = y.saturating_add(height).saturating_add(gaps[i]);
+    }
+    // Only borrow unused space. Selection never changes the scroll or hit map.
+    if let Some(row) = preview {
+        let spare = Rect::new(body.x, y, width, body.bottom().saturating_sub(y));
+        row.paint_preview(buffer, spare, config);
     }
     if scrollbar {
         hits.workspace_scrollbar = Rect::new(body.x + width, body.y, 1, body.height);
