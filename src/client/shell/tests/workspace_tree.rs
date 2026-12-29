@@ -72,8 +72,8 @@ fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
     let rows = frame_rows(&frame);
     assert!(rows[2].starts_with(" client-shell") && rows[2].contains("? ▾"));
     assert!(rows[3].starts_with("   ● Ship release"));
-    assert!(rows[4].starts_with("   └─● Check input"));
-    assert!(rows[5].starts_with("     └─? Check keyboard"));
+    assert!(rows[4].starts_with("   └──● Check input"));
+    assert!(rows[5].starts_with("      └──? Check keyboard"));
     assert!(rows[6].contains("bindings"));
     assert!(rows[7].starts_with("   ● Read logs"));
     assert!(state.hits.sidebar_section_divider.is_empty());
@@ -104,6 +104,66 @@ fn default_tree_orders_real_targets_and_routes_wrapped_descendants() {
     state.handle_input_bytes(b" ");
     state.compose(106, 20).unwrap();
     assert_eq!(state.hits.agents.len(), 4);
+}
+
+#[test]
+fn task_roles_stay_with_their_own_title_and_target() {
+    let mut snap = project();
+    let title = "Audit fresh bootstrap dependencies (@explore subagent)";
+    snap.agents[0].title = Some(title.into());
+    snap.agents[2].title = Some("Discuss (@explore subagent)".into());
+    let tasks = &mut snap.agent_branches[0].tasks;
+    tasks[0].title = title.into();
+    tasks[1].title = "Inspect logs (@deep-solver subagent)".into();
+    tasks.push(BranchTask {
+        parent: 0,
+        pane_id: None,
+        title: "Trace selected tool drift (@explore subagent)".into(),
+        status: AgentStatus::Working,
+    });
+    tasks.push(BranchTask {
+        parent: 3,
+        pane_id: None,
+        title: "Keep (@explore subagent) literal".into(),
+        status: AgentStatus::Idle,
+    });
+    let mut state = shell(&Config::default());
+    state.config.palette = Palette::catppuccin_latte();
+    state.sidebar_width = 62;
+    state.set_snapshot(Box::new(snap.clone()));
+    let frame = state.compose(140, 20).unwrap();
+    let rows = frame_rows(&frame);
+    assert!(rows[4].starts_with("   ├── ● Audit fresh bootstrap dependencies (explore)"));
+    assert!(rows[5].starts_with("   │   └── ? Inspect logs (deep-solver)"));
+    assert!(rows[6].starts_with("   └── ● Trace selected tool drift (explore)"));
+    assert!(rows[7].starts_with("       └── ○ Keep (@explore subagent) literal"));
+    assert!(rows[8].starts_with("   ● Discuss (@explore subagent)"));
+    let buffer = frame.to_ratatui_buffer().unwrap();
+    let body = state.hits.workspace_body;
+    let cell = |text| &buffer[cell_symbol_position(&frame, body, text)];
+    assert_ne!(cell("Audit").fg, cell("(explore)").fg);
+    assert_eq!(cell("(explore)").fg, cell("(deep-solver)").fg);
+
+    snap.agents[0].title = Some("Updated activity".into());
+    state.set_snapshot(Box::new(snap));
+    state.sidebar_width = 26;
+    let frame = state.compose(106, 20).unwrap();
+    for (index, pane) in [(1, "pane_2"), (2, "pane_2"), (3, "pane_1")] {
+        let hit = state.hits.agents[index].0;
+        assert_eq!(hit.height, 1);
+        let (x, y) = cell_symbol_position(&frame, hit, ")");
+        let outcome = state.handle_raw_events(vec![RawInputEvent::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        })]);
+        assert!(
+            matches!(outcome.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+            if matches!(&request.method, crate::api::schema::Method::PaneFocus(p) if p.pane_id == pane))
+        );
+    }
+    assert!(frame_rows(&frame)[4].contains("Update… (explore)"));
 }
 
 #[test]

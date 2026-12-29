@@ -94,6 +94,22 @@ fn session_title(agent: &ClientShellAgent) -> Option<&str> {
         .filter(|title| !title.is_empty())
 }
 
+// Only the selected OpenCode root's validated task report carries this
+// convention. A tab, OSC or pane title can literally discuss a subagent.
+fn subagent_title(task: &BranchTask) -> Option<(&str, &str)> {
+    let (title, role) = task.title.strip_suffix(" subagent)")?.rsplit_once(" (@")?;
+    let title = title.trim_end();
+    if title.is_empty()
+        || role.is_empty()
+        || !role
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+    {
+        return None;
+    }
+    Some((title, role))
+}
+
 struct Agent<'a> {
     pane: Option<&'a ClientShellAgent>,
     task: Option<&'a BranchTask>,
@@ -646,6 +662,7 @@ enum Item<'a> {
     Agent {
         node: Agent<'a>,
         label: String,
+        role: Option<&'a str>,
         detail: Option<&'a str>,
         custom: Option<agent_sidebar::AgentRow>,
     },
@@ -853,7 +870,7 @@ fn rows<'a>(
             for node in visible {
                 let mut custom = None;
                 let mut detail = None;
-                let label = if let Some(agent) = node.pane {
+                let mut label = if let Some(agent) = node.pane {
                     let pane = panes.get(agent.pane_id.as_str()).copied();
                     let tab = tabs.get(agent.tab_id.as_str()).copied().filter(|t| {
                         t.custom_label || tab_counts.get(id).copied().unwrap_or_default() > 1
@@ -940,6 +957,15 @@ fn rows<'a>(
                     node.task
                         .map_or_else(String::new, |task| task.title.clone())
                 };
+                let role = node.task.and_then(|task| {
+                    let (title, role) = subagent_title(task)?;
+                    // A more recent pane activity still takes precedence. Never
+                    // strip a suffix from that independent source of text.
+                    if label == task.title {
+                        label.truncate(title.len());
+                    }
+                    Some(role)
+                });
                 rows.push(Row {
                     endpoint: ep,
                     workspace: Some(workspace),
@@ -947,6 +973,7 @@ fn rows<'a>(
                     item: Item::Agent {
                         node,
                         label,
+                        role,
                         detail,
                         custom,
                     },

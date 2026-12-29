@@ -171,12 +171,26 @@ pub(super) fn chrome(
     );
 }
 
-// Keep four distinct levels even at the default minimum width. Compress the
-// rails before giving up title space; mark a deeper path rather than flatten it.
-fn guides(node: &Agent<'_>, width: u16) -> (usize, u16) {
-    let step = if width >= 22 { 2 } else { 1 };
+// Widen the branches, not the root margin. Each fork starts under its
+// parent's status mark. Compress deep paths before sacrificing the title.
+fn guides(node: &Agent<'_>, width: u16) -> (u16, u16, usize) {
+    let root = if width >= 22 { 3 } else { 2 };
+    let step = match width {
+        32.. => 4,
+        24.. => 3,
+        19.. => 2,
+        _ => 1,
+    };
     let levels = usize::from(width.saturating_sub(12) / step).clamp(1, 4);
-    (node.depth.min(levels), step)
+    let visible = node.depth.min(levels);
+    (root + visible as u16 * step, step, node.depth - visible)
+}
+
+fn role_suffix(role: &str, title: &str, width: u16) -> Option<String> {
+    // Keep a recognizable start of the task even for a long custom role.
+    // Shorten inside the parentheses, or omit the whole suffix if cramped.
+    let room = width.saturating_sub(display_width(title).min(4) + 3);
+    (room >= 2).then(|| format!(" ({})", crate::ui::truncate_end(role, room.into())))
 }
 
 fn split_title(label: &str, width: u16) -> (&str, &str) {
@@ -231,13 +245,14 @@ impl Row<'_> {
             Item::Agent {
                 custom: Some(row), ..
             } => row.rows.len().max(1) as u16,
+            Item::Agent { role: Some(_), .. } => 1,
             Item::Agent {
                 detail: Some(_), ..
             } => 2,
             Item::Agent { node, label, .. } => {
                 let inner = width.saturating_sub(self.indent);
-                let (levels, step) = guides(node, inner);
-                let available = inner.saturating_sub(3 + step * (levels as u16 + 1));
+                let (icon, ..) = guides(node, inner);
+                let available = inner.saturating_sub(icon + 2);
                 if available == 0 || display_width(label) <= available {
                     1
                 } else if available < 12
@@ -681,6 +696,7 @@ impl Row<'_> {
             Item::Agent {
                 node,
                 label,
+                role,
                 detail,
                 custom,
             } => {
@@ -690,52 +706,48 @@ impl Row<'_> {
                 if focused {
                     buffer.set_style(rect, Style::default().bg(palette.active_row_bg));
                 }
-                let (levels, step) = guides(node, area.width);
-                let skip = node.depth - levels;
-                let mut prefix = String::new();
-                for level in skip..node.depth {
-                    prefix.push(if level == skip && skip > 0 {
-                        '…'
-                    } else if node.rails & (1u64 << level) != 0 {
-                        '│'
-                    } else {
-                        ' '
-                    });
-                    if step == 2 {
-                        prefix.push(' ');
+                let (icon, step, skip) = guides(node, area.width);
+                let icon_x = area.x + icon;
+                // Draw branches only for real descendants, never between peers.
+                if node.depth > 0 {
+                    for line in 0..area.height {
+                        let mut guide = |x, text| {
+                            put_text(
+                                buffer,
+                                x,
+                                y + line,
+                                step.min(area.right().saturating_sub(x)),
+                                text,
+                                muted,
+                            );
+                        };
+                        if skip > 0 {
+                            guide(area.x + 1, "…");
+                        }
+                        for level in skip + 1..node.depth {
+                            if node.rails & (1u64 << level) != 0 {
+                                guide(icon_x - (node.depth - level + 1) as u16 * step, "│");
+                            }
+                        }
+                        if line == 0 {
+                            guide(
+                                icon_x - step,
+                                if node.last {
+                                    "└── "
+                                } else {
+                                    "├── "
+                                },
+                            );
+                        } else {
+                            if !node.last {
+                                guide(icon_x - step, "│");
+                            }
+                            if node.has_children {
+                                guide(icon_x, "│");
+                            }
+                        }
                     }
                 }
-                let x = area.x + 1;
-                // Draw branches only for real descendants, never between peers.
-                for i in 0..if node.depth > 0 { area.height } else { 0 } {
-                    let edge = match (i == 0, node.last) {
-                        (true, false) => '├',
-                        (true, true) => '└',
-                        (false, false) => '│',
-                        (false, true) => ' ',
-                    };
-                    let dash = if step == 1 {
-                        ""
-                    } else if i == 0 {
-                        "─"
-                    } else {
-                        " "
-                    };
-                    let next = if i > 0 && node.has_children {
-                        "│"
-                    } else {
-                        ""
-                    };
-                    put_text(
-                        buffer,
-                        x,
-                        y + i,
-                        area.width.saturating_sub(1),
-                        &format!("{prefix}{edge}{dash}{next}"),
-                        muted,
-                    );
-                }
-                let icon_x = x + (levels as u16 + 1) * step;
                 if let Some(custom) = custom {
                     // A user-defined root row already supplies its own identity
                     // and spacing. Give it the same text budget as Classic.
@@ -779,18 +791,26 @@ impl Row<'_> {
                     if node.pane.is_none() {
                         style = style.add_modifier(Modifier::ITALIC);
                     }
+                    let suffix = role.and_then(|role| role_suffix(role, label, width));
+                    let title_width = width - suffix.as_deref().map_or(0, display_width);
                     let mut rest = label.as_str();
                     let title_height = if detail.is_some() { 1 } else { area.height };
                     for line in 0..title_height {
                         if line + 1 == title_height {
-                            put_text(
-                                buffer,
-                                start,
-                                y + line,
-                                width,
-                                &crate::ui::truncate_end(rest, width.into()),
-                                style,
-                            );
+                            let title = crate::ui::truncate_end(rest, title_width.into());
+                            put_text(buffer, start, y + line, title_width, &title, style);
+                            if let Some(suffix) = &suffix {
+                                let ink = readable_color(palette.subtext0, palette, bg);
+                                let end = start + display_width(&title);
+                                put_text(
+                                    buffer,
+                                    end,
+                                    y,
+                                    area.right().saturating_sub(end),
+                                    suffix,
+                                    Style::default().fg(ink),
+                                );
+                            }
                         } else {
                             let (text, next) = split_title(rest, width);
                             put_text(buffer, start, y + line, width, text, style);
