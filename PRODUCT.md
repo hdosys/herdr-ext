@@ -445,7 +445,10 @@ workspace peers. This is a live view, not a history of completed tasks.
 
 In the default and plain three-row layouts, a child task such as `Audit fresh
 bootstrap dependencies (explore)` keeps its role in muted text beside its title.
-The tree shortens the title first, then the role if needed. Wider sidebars show
+The tree shortens the title first, then the role if needed. Focus the child's
+pane to read a clipped title above the footer. The full title must fit in up
+to four unused lines. Spare room also shows the role and known status. The
+preview never moves or covers tree rows. Wider sidebars show
 more space between levels. Nesting does not depend on automatic tiling. The
 tree leaves ordinary titles alone and does not guess the primary agent's role.
 

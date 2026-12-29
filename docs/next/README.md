@@ -104,7 +104,7 @@ Click `Worktrees` (`WT` in narrow views) to show all linked workspaces. Even a s
 
 The tree highlights the selected row and marks its project with a narrow strip on the left, including during keyboard previews. When tasks share a tab heading in the same workspace, the tree shows their distinct activities first and keeps the tab name underneath.
 
-OpenCode child tasks nest under their parent even without automatic tiling. A muted role stays beside the task, as in `Audit fresh bootstrap dependencies (explore)`. Narrow sidebars shorten the title first. Herdr does not infer a primary role from conversation titles.
+OpenCode child tasks nest under their parent even without automatic tiling. A muted role stays beside the task, as in `Audit fresh bootstrap dependencies (explore)`. Narrow sidebars shorten the title first. Focus the child's pane to read the full title above the footer when there's room. Herdr does not infer a primary role from conversation titles.
 
 With the default bindings, press `Ctrl+B`, then `w`, and select a workspace with `↑`/`↓`. Press `m` to open its menu, then `Enter` to start the agent or `Esc` to cancel. In the tree itself, `Space` toggles tasks, `t` toggles the parent project's worktrees and `Enter` focuses the selection. `Page Up`, `Page Down`, `Home` and `End` scroll the tree.
 
