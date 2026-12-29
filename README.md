@@ -92,7 +92,7 @@ The [changelog](https://github.com/hdosys/herdr-ext/blob/master/CHANGELOG.md) re
 
 ### Current development candidate
 
-The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/ccef5c00ae50c004cb2f461dc01c3027bb93c86f) groups agents and live OpenCode tasks under their workspace by default. On each machine, projects with agents come first, separated by a blank line. The rest form a compact list under `No agents` when both groups are present. Idle agents count, even in folded worktrees. Drag projects within a group to reorder them.
+The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/c032e4b4c8c3a44e85bc86344a69bb26e29bf469) groups agents and live OpenCode tasks under their workspace by default. On each machine, projects with agents come first, separated by a blank line. The rest form a compact list under `No agents` when both groups are present. Idle agents count, even in folded worktrees. Drag projects within a group to reorder them.
 
 **Right-click a project or worktree on the active machine and choose `New agent · OpenCode`.** This works under `No agents` too. Check the target in the menu heading. Herdr opens a new tab there and starts your preferred `[agent]` once, even with automatic startup enabled. Existing terminals stay open. The action requires a matching server. To use the current free shell instead, press `Ctrl+B`, then `o`.
 
@@ -103,6 +103,8 @@ Click `▾` to fold a list or `▸` to open it. For tasks and worktrees alike, t
 Click `Worktrees` (`WT` in narrow views) to show all linked workspaces. Even a single checkout gets a separate list when its parent has tasks. If one checkout needs input and stays visible while another is hidden, the summary reads `Worktrees   ? 1 ▸`. A single agent without subtasks shares an entry with its branch, for example `Review inputs · fix-login`.
 
 The tree highlights the selected row and marks its project with a narrow strip on the left, including during keyboard previews. When tasks share a tab heading in the same workspace, the tree shows their distinct activities first and keeps the tab name underneath.
+
+OpenCode child tasks nest under their parent even without automatic tiling. A muted role stays beside the task, as in `Audit fresh bootstrap dependencies (explore)`. Narrow sidebars shorten the title first. Herdr does not infer a primary role from conversation titles.
 
 With the default bindings, press `Ctrl+B`, then `w`, and select a workspace with `↑`/`↓`. Press `m` to open its menu, then `Enter` to start the agent or `Esc` to cancel. In the tree itself, `Space` toggles tasks, `t` toggles the parent project's worktrees and `Enter` focuses the selection. `Page Up`, `Page Down`, `Home` and `End` scroll the tree.
 

@@ -443,6 +443,12 @@ pane, and only real panes take agent shortcut positions. The tree does not infer
 relationships from names or tab layout. Without ancestry data agents remain
 workspace peers. This is a live view, not a history of completed tasks.
 
+In the default and plain three-row layouts, a child task such as `Audit fresh
+bootstrap dependencies (explore)` keeps its role in muted text beside its title.
+The tree shortens the title first, then the role if needed. Wider sidebars show
+more space between levels. Nesting does not depend on automatic tiling. The
+tree leaves ordinary titles alone and does not guess the primary agent's role.
+
 ## Agent context and controlled exit (development candidate)
 
 Herdr supplies per-agent building blocks for external workflows, not a personal

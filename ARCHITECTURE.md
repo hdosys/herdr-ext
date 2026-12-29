@@ -290,6 +290,12 @@ view filtering and keeps a pane link only for the matching workspace and session
 the generation-1 binary snapshot remains unchanged. A missing branch leaves
 ordinary workspace and agent navigation available.
 
+Only a validated `BranchTask` title supplies the final `(@name subagent)`
+marker for the compact role suffix. A pane activity can replace the title
+without replacing the reported role. OpenCode v32 reports no primary profile.
+The client budgets the suffix and the task as one line and one hit target.
+Branch spacing adapts to the available columns, not the pane layout.
+
 ## Agent context and controlled exit
 
 Personal restart orchestration lives outside Herdr. The CLI provides bounded
