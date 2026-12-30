@@ -329,6 +329,13 @@ tests remain the detailed implementation truth.
 - An expected missing Windows probe command on a Unix target is platform-detection
   data, not a user-visible error. Actual SSH authentication/connection diagnostics
   and failed Windows probes remain visible.
+- In the development candidate, Windows users can sign in once with a password
+  when adding an already provisioned SSH machine. Select Git for Windows OpenSSH
+  for both the terminal and Herdr UI and keep `remote.manage_ssh_config` enabled.
+  The host key must already be trusted. Status, the sidebar and saved-machine API
+  commands reuse the live connection without asking for or storing a password.
+  If it ends, run `herdr machine reconnect <label-or-id>` in a terminal. The UI
+  retries within 30 seconds. A failed login never saves a new profile.
 - User-visible state distinguishes waiting, active, mixed, complete, failed,
   cancelled, stopped, and no-op outcomes whenever they require different user
   understanding or action.

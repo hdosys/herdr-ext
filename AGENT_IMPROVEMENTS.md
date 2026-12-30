@@ -20,6 +20,14 @@ configuration repository.
 
 ## Proposals
 
+- **Status: proposed. Account for cold compiler peaks in Candidate preflight.**
+  A 16-job cold dependency build exhausted Windows commit in Zig with 6.20 GiB
+  initially free. At 6.31 GiB the same release completed once the other
+  dependencies were warm. Cold Nextest compilation exhausted LLVM at 3.47 GiB.
+  Measure cold and incremental peaks separately and schedule native dependencies
+  before the cold Rust fan-out when the combined peak would exceed headroom.
+  Keep the existing safety floor, all-core invocation and process protections.
+
 - **Status: proposed. Keep the candidate's source and setup digest together.**
   A mapped checkout held an installer and one input bundle with different build
   IDs. Neither the setup version nor the bundle proved which commit the installer

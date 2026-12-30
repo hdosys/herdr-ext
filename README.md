@@ -197,6 +197,8 @@ Script-generated status labels can include multiple OSC 8 web links in one comma
 
 Run the client and server on Windows, or use an endpoint-compatible Linux or macOS client to control a Windows workstation or VM. Windows can also connect to compatible Linux and macOS endpoints. A compatible version difference alone does not restart a running server; saved-machine reconnects never install, replace, or start a missing server.
 
+**Password login from Windows (unpublished development candidate):** For an already provisioned machine, put Git for Windows' `usr\bin` first on `PATH` when launching both Herdr and its CLI. Keep `remote.manage_ssh_config` enabled and verify the host key with that SSH client first. Run `herdr machine add user@host --label Work --remote-session default` and enter the password once. The sidebar, `herdr machine status Work` and `--machine Work` share the connection, not the password. If the connection ends or expires after 10 idle minutes, run `herdr machine reconnect Work`. Windows inbox OpenSSH does not support this sharing mode.
+
 Every supported client can attach to or provision an x86_64 or ARM64 Windows SSH host. Use `--yes` to approve a required install or restart for one normal attach; unattended provisioning remains explicit:
 
 ```powershell

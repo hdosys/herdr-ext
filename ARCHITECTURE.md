@@ -120,7 +120,7 @@ behavior; code and tests remain the detailed implementation truth.
 - The finite probe reads OpenSSH's `DefaultShell`. The byte bridge invokes Herdr
   directly through `cmd.exe` or PowerShell 7; Windows PowerShell 5.1 and unknown
   shells fail before bridge creation because buffered native stdout would corrupt
-  the protocol. Windows OpenSSH control-socket reuse remains disabled. A matching
+  the protocol. Windows inbox OpenSSH control-socket reuse remains disabled. A matching
   API status is not attachment readiness until the binary client-protocol socket
   accepts a handshake.
   A non-package-managed local Windows x86_64 build may run on Windows ARM64 through
@@ -141,7 +141,17 @@ behavior; code and tests remain the detailed implementation truth.
   session-0 fallback, persistent task, or Sandbox bridge. The bridge propagates the
   directly invoked Herdr child exit code. This path never runs the managed
   installer, changes remote `PATH`, adds compatibility layouts, or enables Windows
-  live handoff or OpenSSH control-socket reuse.
+  live handoff or Windows inbox OpenSSH control-socket reuse.
+- For saved machines the Windows development client uses the selected MSYS
+  OpenSSH's `-O proxy` channels. Ordinary multiplexed sessions require Unix file
+  descriptor passing, which Git for Windows OpenSSH 10.6p2 cannot use here.
+  Only managed add and explicit reconnect can establish a strict, sessionless
+  master. OpenSSH owns authentication and expires it after 600 idle seconds.
+  `src/platform/windows/ssh.rs` verifies the MSYS temporary directory and private
+  directory owner and ACL. Configuration, state, SSH home, target and OpenSSH's
+  resolved `%C` separate connections. Probes, endpoint and API bridges share the
+  same SSH command builder. Without a live master, background callers retain
+  their existing noninteractive key path. No catalog, wire or provisioning change.
 - Mailbox 0004 owns deterministic ConPTY packaging, managed Windows distribution,
   fork update sources, installer lifecycle, current branding/artwork and release
   asset names. It introduces the current assets directly, not superseded generations.
