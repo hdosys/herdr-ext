@@ -94,6 +94,76 @@ fn session_title(agent: &ClientShellAgent) -> Option<&str> {
         .filter(|title| !title.is_empty())
 }
 
+// Go to shares the task text, not the tree's grouping, folds or row layout.
+pub(super) struct TaskTitles<'a> {
+    tab: Option<&'a str>,
+    task: Option<&'a str>,
+    pane: Option<&'a str>,
+    session: Option<&'a str>,
+    pub(super) label: &'a str,
+}
+
+impl<'a> TaskTitles<'a> {
+    pub(super) fn new(
+        agent: &'a ClientShellAgent,
+        workspace: &ClientShellWorkspace,
+        tab: Option<&'a ClientShellTab>,
+        pane: Option<&'a crate::protocol::ClientShellPane>,
+        reported: Option<&'a BranchTask>,
+    ) -> Self {
+        let distinct = |title: &&str| !title.is_empty() && *title != workspace.label;
+        let tab = tab
+            .filter(|t| t.custom_label)
+            .map(|t| t.label.trim())
+            .filter(distinct);
+        let task = agent
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(distinct)
+            .or_else(|| reported.map(|task| task.title.as_str()).filter(distinct));
+        let pane = pane
+            .and_then(|p| p.label.as_deref())
+            .map(str::trim)
+            .filter(distinct);
+        // A selected OpenCode session can set OSC before its first lifecycle
+        // report. This is a label only, never evidence of a parent edge.
+        let session = session_title(agent).filter(distinct);
+        let label = task
+            .or(agent.display_agent.as_deref().filter(distinct))
+            .or(pane)
+            .or(session)
+            .or(agent.name.as_deref())
+            .or(tab)
+            .or(agent.agent.as_deref())
+            .or(agent.terminal_title_stripped.as_deref())
+            .unwrap_or(&agent.pane_id);
+        Self {
+            tab,
+            task,
+            pane,
+            session,
+            label,
+        }
+    }
+
+    pub(super) fn heading(
+        &self,
+        headings: &HashMap<&str, usize>,
+    ) -> Option<(&'a str, Option<&'a str>)> {
+        let tab = self.tab?;
+        let shared = headings.get(tab).is_some_and(|n| *n > 1);
+        let activity = [self.task, self.pane, self.session]
+            .into_iter()
+            .flatten()
+            .find(|text| !shared || *text != tab);
+        Some(match activity {
+            Some(title) if shared => (title, Some(tab)),
+            _ => (tab, activity.filter(|text| *text != tab)),
+        })
+    }
+}
+
 // Only the selected OpenCode root's validated task report carries this
 // convention. A tab, OSC or pane title can literally discuss a subagent.
 fn subagent_title(task: &BranchTask) -> Option<(&str, &str)> {
@@ -875,10 +945,6 @@ fn rows<'a>(
                     let tab = tabs.get(agent.tab_id.as_str()).copied().filter(|t| {
                         t.custom_label || tab_counts.get(id).copied().unwrap_or_default() > 1
                     });
-                    let named_tab = tab
-                        .filter(|t| t.custom_label)
-                        .map(|t| t.label.trim())
-                        .filter(|name| !name.is_empty() && *name != workspace.label);
                     let layout = TaskLayout::for_agent(agent, config);
                     if layout == TaskLayout::Custom {
                         let mut row = agent_sidebar::configured_agent_row(
@@ -894,59 +960,28 @@ fn rows<'a>(
                         row.status = node.status();
                         custom = Some(row);
                     }
-                    // A selected OpenCode session can set OSC before its first
-                    // lifecycle report makes hook-scoped metadata visible.
-                    // This is a label only, never evidence of a parent edge.
-                    let session_title = session_title(agent);
-                    let distinct = |title: &&str| !title.is_empty() && *title != workspace.label;
-                    let task = agent
-                        .title
-                        .as_deref()
-                        .map(str::trim)
-                        .filter(distinct)
-                        .or_else(|| node.task.map(|task| task.title.as_str()))
-                        .filter(distinct);
-                    let pane_title = pane
-                        .and_then(|p| p.label.as_deref())
-                        .map(str::trim)
-                        .filter(distinct);
-                    let label = task
-                        .or(agent.display_agent.as_deref().filter(distinct))
-                        .or(pane_title)
-                        .or(session_title.filter(distinct))
-                        .or(agent.name.as_deref())
-                        .or(named_tab)
-                        .or(agent.agent.as_deref())
-                        .or(agent.terminal_title_stripped.as_deref())
-                        .unwrap_or(node.target);
+                    let titles = TaskTitles::new(agent, workspace, tab, pane, node.task);
+                    let label = titles.label;
                     // A shared tab describes the root, never its launched children.
                     let task_header = node.depth == 0 && layout.uses_tab_heading(agent);
-                    if let Some(tab) = named_tab.filter(|_| task_header) {
-                        let duplicate = headings.get(tab).is_some_and(|n| *n > 1);
-                        let activity = [task, pane_title, session_title.filter(distinct)]
-                            .into_iter()
-                            .flatten()
-                            .find(|text| !duplicate || *text != tab);
-                        if let Some(activity) = activity.filter(|_| duplicate) {
-                            detail = Some(tab);
-                            activity.to_owned()
-                        } else {
-                            detail = activity.filter(|text| *text != tab);
-                            tab.to_owned()
-                        }
+                    if let Some((heading, activity)) =
+                        titles.heading(&headings).filter(|_| task_header)
+                    {
+                        detail = activity;
+                        heading.to_owned()
                     } else if let Some(auto) = tab
                         .filter(|t| {
                             layout == TaskLayout::Project && node.depth == 0 && !t.custom_label
                         })
                         .map(|t| t.label.trim())
-                        .filter(distinct)
+                        .filter(|name| !name.is_empty() && *name != workspace.label)
                         .filter(|name| *name != label)
                     {
                         format!("{auto} · {label}")
-                    } else if let Some(tab) = named_tab.filter(|name| {
+                    } else if let Some(tab) = titles.tab.filter(|name| {
                         node.depth == 0
-                            && task.is_none()
-                            && session_title.is_none()
+                            && titles.task.is_none()
+                            && titles.session.is_none()
                             && *name != label
                     }) {
                         format!("{label} · {tab}")

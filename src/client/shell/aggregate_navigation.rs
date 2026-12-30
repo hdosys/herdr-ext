@@ -281,6 +281,32 @@ pub(super) fn online_agent_targets(
         .collect()
 }
 
+fn navigator_agent_label(
+    agent: &ClientShellAgent,
+    workspace: &ClientShellWorkspace,
+    tab: &ClientShellTab,
+    pane: &crate::protocol::ClientShellPane,
+    headings: &HashMap<&str, usize>,
+) -> String {
+    let titles = tree::TaskTitles::new(agent, workspace, Some(tab), Some(pane), None);
+    let (primary, secondary) = titles.heading(headings).unwrap_or((titles.label, None));
+    let mut label = primary.to_owned();
+    if let Some(detail) = secondary {
+        label.push_str(" · ");
+        label.push_str(detail);
+    }
+    // Keep an address for otherwise indistinguishable panes, but lead with the task.
+    if let Some(name) = agent
+        .name
+        .as_deref()
+        .filter(|name| *name != primary && Some(*name) != secondary)
+    {
+        label.push_str(" · ");
+        label.push_str(name);
+    }
+    label
+}
+
 pub(super) fn navigator_rows(
     endpoints: &[ClientShellEndpoint],
     active_endpoint_id: &ClientEndpointId,
@@ -306,6 +332,7 @@ pub(super) fn navigator_rows(
     let federated = endpoints.len() > 1;
     let depth_offset = u8::from(federated);
     let mut rows = Vec::new();
+    let mut search_text = String::new();
 
     for endpoint in endpoints {
         let stale = endpoint.status != ClientEndpointStatus::Online;
@@ -344,6 +371,17 @@ pub(super) fn navigator_rows(
                     .map(Vec::as_slice)
                     .unwrap_or_default();
                 let multiple_tabs = workspace_tabs.len() > 1;
+                // Count before filtering: typing must not swap the two titles.
+                let mut headings = HashMap::new();
+                for tab in workspace_tabs.iter().filter(|tab| tab.custom_label) {
+                    let count = panes_by_tab
+                        .get(tab.tab_id.as_str())
+                        .into_iter()
+                        .flatten()
+                        .filter(|pane| agents.contains_key(pane.pane_id.as_str()))
+                        .count();
+                    *headings.entry(tab.label.trim()).or_insert(0) += count;
+                }
                 for tab in workspace_tabs {
                     let tab_matches = workspace_matches || text(&tab.label);
                     let tab_panes = panes_by_tab
@@ -356,74 +394,87 @@ pub(super) fn navigator_rows(
                             .map_or(crate::api::schema::AgentStatus::Unknown, |agent| {
                                 agent.agent_status
                             });
+                        if !filter(status) {
+                            continue;
+                        }
                         let agent_kind = agent.and_then(|agent| {
                             agent.agent.as_deref().or(agent.display_agent.as_deref())
                         });
-                        let name = pane
-                            .label
-                            .as_deref()
-                            .or_else(|| agent.and_then(|agent| agent.name.as_deref()));
-                        let title = agent.and_then(|agent| {
-                            agent
-                                .title
-                                .as_deref()
-                                .or(agent.terminal_title_stripped.as_deref())
-                        });
                         let tab_name = (tab.custom_label || tab.label.parse::<usize>().is_err())
                             .then_some(tab.label.as_str());
-                        let label = if tab_panes.len() == 1 {
-                            match name.or(tab_name).or(title) {
+                        let mut label = if let Some(agent) = agent {
+                            navigator_agent_label(agent, workspace, tab, pane, &headings)
+                        } else if tab_panes.len() == 1 {
+                            match pane.label.as_deref().or(tab_name) {
                                 Some(label) => label.to_owned(),
-                                None if multiple_tabs => {
-                                    format!("{} · {}", agent_kind.unwrap_or("terminal"), tab.label)
-                                }
+                                None if multiple_tabs => format!("terminal · {}", tab.label),
                                 None => workspace.label.clone(),
                             }
                         } else {
-                            let pane_name = name.or(title).or(agent_kind).unwrap_or("terminal");
+                            let pane_name = pane.label.as_deref().unwrap_or("terminal");
                             match tab_name {
                                 Some(tab_name) if tab_name != pane_name => {
-                                    format!("{tab_name} · {pane_name} · {}", index + 1)
+                                    format!("{tab_name} · {pane_name}")
                                 }
-                                _ => format!("{pane_name} · {}", index + 1),
+                                _ => pane_name.to_owned(),
                             }
                         };
+                        if tab_panes.len() > 1 {
+                            use std::fmt::Write;
+                            let _ = write!(label, " · {}", index + 1);
+                        }
                         let meta = pane
                             .foreground_cwd
                             .as_deref()
                             .or(pane.cwd.as_deref())
                             .unwrap_or_default();
-                        if filter(status)
-                            && (tab_matches
-                                || text(&label)
-                                || text(meta)
-                                || pane.cwd.as_deref().is_some_and(text)
-                                || agent_kind.is_some_and(text)
-                                || title.is_some_and(text)
-                                || agent
-                                    .and_then(|agent| agent.display_agent.as_deref())
-                                    .is_some_and(text)
-                                || text(&pane.pane_id))
-                        {
-                            children.push(ClientNavigatorRow {
-                                depth: 1 + depth_offset,
-                                label,
-                                meta: meta.to_owned(),
-                                detail: format!(
-                                    "{} / {} / {}",
-                                    workspace.label, tab.label, pane.pane_id
-                                ),
-                                agent: agent_kind.map(str::to_owned),
-                                status: Some(status),
-                                stale,
-                                current: endpoint.endpoint_id == *active_endpoint_id
-                                    && snapshot.focused_pane_id.as_deref() == Some(&pane.pane_id),
-                                target: ClientNavigatorTarget::Pane {
-                                    endpoint_id: endpoint.endpoint_id.clone(),
-                                    pane_id: pane.pane_id.clone(),
-                                },
-                            });
+                        if !tab_matches && !text(&label) {
+                            // Search full, untruncated fields together. Words may span
+                            // project, task, activity and the original agent address.
+                            search_text.clear();
+                            for field in [
+                                Some(endpoint.label.as_str()),
+                                Some(workspace.label.as_str()),
+                                workspace.branch.as_deref(),
+                                Some(tab.label.as_str()),
+                                Some(label.as_str()),
+                                pane.label.as_deref(),
+                                agent_kind,
+                                agent.and_then(|a| a.title.as_deref()),
+                                agent.and_then(|a| a.terminal_title_stripped.as_deref()),
+                                agent.and_then(|a| a.display_agent.as_deref()),
+                                Some(pane.pane_id.as_str()),
+                                pane.cwd.as_deref(),
+                                pane.foreground_cwd.as_deref(),
+                            ]
+                            .into_iter()
+                            .flatten()
+                            {
+                                search_text.push_str(field);
+                                search_text.push(' ');
+                            }
+                            if !text(&search_text) {
+                                continue;
+                            }
                         }
+                        children.push(ClientNavigatorRow {
+                            depth: 1 + depth_offset,
+                            label,
+                            meta: meta.to_owned(),
+                            detail: format!(
+                                "{} / {} / {}",
+                                workspace.label, tab.label, pane.pane_id
+                            ),
+                            agent: agent_kind.map(str::to_owned),
+                            status: Some(status),
+                            stale,
+                            current: endpoint.endpoint_id == *active_endpoint_id
+                                && snapshot.focused_pane_id.as_deref() == Some(&pane.pane_id),
+                            target: ClientNavigatorTarget::Pane {
+                                endpoint_id: endpoint.endpoint_id.clone(),
+                                pane_id: pane.pane_id.clone(),
+                            },
+                        });
                     }
                 }
                 if !filtering

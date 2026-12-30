@@ -1453,20 +1453,20 @@ fn task_titles_follow_status_and_keep_focus_and_wrapped_attention_visible() {
         assert!(cell(text).modifier.contains(Modifier::ITALIC));
     }
 
-    // Go to keeps its pane labels and selected row, but uses the same colors.
+    // Go to uses the same task titles and colors, including the early session title.
     state.open_navigator_overlay();
     let navigator = state.compose(106, 20).unwrap();
     let popup = navigator.to_ratatui_buffer().unwrap();
     let nav = |text| &popup[cell_symbol_position(&navigator, state.hits.navigator_popup, text)];
     for (name, task) in [
-        ("opencode-p1", "Ship"),
+        ("Ship release", "Ship"),
         ("Check input", "Check input"),
         ("Read logs", "Read logs"),
     ] {
         assert_eq!(nav(name).fg, cell(task).fg);
         assert!(!nav(name).modifier.contains(Modifier::BOLD));
     }
-    assert_eq!(nav("opencode-p1").bg, state.config.palette.selection_bg);
+    assert_eq!(nav("Ship release").bg, state.config.palette.selection_bg);
     assert_eq!(nav("Read logs").bg, state.config.palette.panel_bg);
     assert!(nav("client-shell").modifier.contains(Modifier::BOLD));
     state.overlay = None;
@@ -1492,6 +1492,69 @@ fn task_titles_follow_status_and_keep_focus_and_wrapped_attention_visible() {
         b > r && b > g,
         "a running task must not turn brown on light themes"
     );
+}
+
+#[test]
+fn navigator_shows_and_searches_tasks_without_changing_the_terminal_target() {
+    let mut snap = project();
+    snap.agent_branches.clear();
+    snap.agents.truncate(2);
+    snap.panes.truncate(2);
+    snap.tabs[0].custom_label = true;
+    snap.tabs[0].label = "Release".into();
+    let mut tab = snap.tabs[0].clone();
+    tab.tab_id = "tab_2".into();
+    tab.number = 2;
+    tab.focused = false;
+    tab.label = "Linux sandbox design".into();
+    snap.panes[1].tab_id = tab.tab_id.clone();
+    snap.agents[0].tab_id = tab.tab_id.clone();
+    snap.agents[0].name = Some("opencode-p51".into());
+    snap.agents[0].title = Some("Compare Nix sandbox models".into());
+    snap.tabs.push(tab);
+    let mut state = shell(&Config::default());
+    state.set_snapshot(Box::new(snap.clone()));
+    state.open_navigator_overlay();
+    let frame = state.compose(132, 24).unwrap();
+    let rows = &state.hits.navigator_rows;
+    assert_eq!(rows.len(), 3);
+    cell_symbol_position(&frame, rows[1].0, "Release · Ship release");
+    cell_symbol_position(
+        &frame,
+        rows[2].0,
+        "Linux sandbox design · Compare Nix sandbox models",
+    );
+    cell_symbol_position(&frame, rows[2].0, "working");
+
+    for query in ["Linux NIX", "models opencode-p51", "client-shell compare"] {
+        state.open_navigator_overlay();
+        state.handle_input_bytes(b"/");
+        state.handle_input_bytes(query.as_bytes());
+        state.compose(52, 16).unwrap();
+        assert_eq!(state.hits.navigator_rows.len(), 2, "{query}");
+        let outcome = state.handle_input_bytes(b"\r");
+        assert!(
+            matches!(outcome.actions.as_slice(), [ClientShellAction::Endpoint { request, .. }]
+            if matches!(&request.method, crate::api::schema::Method::PaneFocus(p) if p.pane_id == "pane_2")),
+            "{query}"
+        );
+    }
+
+    // A heading repeated on another tab must not hide the distinguishing activity.
+    snap.tabs[1].label = "Release".into();
+    state.set_snapshot(Box::new(snap));
+    state.open_navigator_overlay();
+    state.handle_input_bytes(b"/nix");
+    let frame = state.compose(132, 24).unwrap();
+    cell_symbol_position(
+        &frame,
+        state.hits.navigator_rows[1].0,
+        "Compare Nix sandbox models · Release",
+    );
+    state.handle_input_bytes(b" ship");
+    state.compose(132, 24).unwrap();
+    assert!(state.hits.navigator_rows.is_empty());
+    assert!(state.handle_input_bytes(b"\r").actions.is_empty());
 }
 
 #[test]
