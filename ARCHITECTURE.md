@@ -275,7 +275,10 @@ The client cancels a tree drag when membership or catalog order changes. Drop
 slots stay within the source machine and section. A grouped destination starts
 at its earliest catalog member, even if that checkout is hidden. Display grouping
 alone never changes server order. **Go to** traverses the original catalog and
-shares `render::task_color` with Tree. Contrast adjustments use the actual row
+shares `tree::TaskTitles` and `render::task_color` with Tree. The navigator
+counts repeated tab headings before filtering and matches whole, unclipped
+fields per endpoint and pane. Neither folds nor tasks without panes change
+its target list. Contrast adjustments use the actual row
 background for RGB colors and leave terminal-indexed colors to the terminal.
 
 The OpenCode server plugin reports `parentID` edges for the selected root through

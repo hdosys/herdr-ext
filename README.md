@@ -96,7 +96,9 @@ The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/c
 
 **Right-click a project or worktree on the active machine and choose `New agent · OpenCode`.** This works under `No agents` too. Check the target in the menu heading. Herdr opens a new tab there and starts your preferred `[agent]` once, even with automatic startup enabled. Existing terminals stay open. The action requires a matching server. To use the current free shell instead, press `Ctrl+B`, then `o`.
 
-In the tree and **Go to**, project headings are bold and task titles use regular text. Your theme supplies blue for running tasks, red for attention, green for unseen completions and neutral text for idle agents. **Go to** keeps its original order, layout and search.
+In the tree and **Go to**, project headings are bold and task titles use regular text. Your theme supplies blue for running tasks, red for attention, green for unseen completions and neutral text for idle agents.
+
+**Go to** shows the task and current activity together before the agent name, one row per terminal. Press `/` to search, or just type if search is already focused. For example, `release tests` finds `Release · Run tests` even if the row is cut short. You can also search by project or agent name. Press `Enter` to switch to that terminal.
 
 Click `▾` to fold a list or `▸` to open it. For tasks and worktrees alike, the number before `▸` tells you how many more entries you'll see. Open lists show no count. The status mark describes the whole group: `?` means attention, `✓` an unseen completion, `●` work in progress and `○` an idle agent. No special font is needed.
 

@@ -385,7 +385,15 @@ In the tree, the selected task or checkout gets the full row highlight. A narrow
 strip on the left marks its project when the parent is unambiguous. The strip
 follows keyboard previews across machines. Task colors come from the theme:
 blue for work in progress, red for attention, green for unseen completions and
-neutral text for idle agents. **Go to** keeps its own list, order and search.
+neutral text for idle agents.
+
+**Go to** keeps one row per terminal in catalog order. It shows the task and
+distinct activity together, followed by the agent name when different. For
+repeated tab headings in a workspace, the activity comes first. Press `/` to
+search unless the search field already has focus. Words can match different
+parts of the same result, including project, task, activity and agent name,
+even when the row is clipped. `Enter` focuses the matching terminal.
+
 In the tree, `?` flags attention, `✓` marks an unseen completion, `●` (or `◐`
 in symbol mode) means working, `○` means idle and `·` means unknown. No icon
 font is required.
