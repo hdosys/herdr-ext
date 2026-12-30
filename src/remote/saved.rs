@@ -147,10 +147,7 @@ fn validated_saved_ssh(profile_id: &str, target: &str, session: &str) -> io::Res
     validate_profile_path_id(profile_id)?;
     crate::session::validate_name(session)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    Ok(RemoteSsh::new_noninteractive(
-        target.to_owned(),
-        session.to_owned(),
-    ))
+    RemoteSsh::saved(target, session, false)
 }
 
 fn validate_profile_path_id(profile_id: &str) -> io::Result<()> {

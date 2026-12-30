@@ -15,10 +15,12 @@ use std::{
 mod clipboard_image;
 mod config_backup;
 mod notifications;
+mod ssh;
 pub(crate) use notifications::{
     foreground_desktop_notification_host, maybe_activate_desktop_notification,
     show_actionable_desktop_notification, show_desktop_notification,
 };
+pub(crate) use ssh::SavedSshProxy;
 
 static ALLOW_UNELEVATED_CLIENTS: OnceLock<bool> = OnceLock::new();
 
@@ -397,7 +399,6 @@ pub(crate) fn write_existing_config(
     config_backup::write_existing(target, contents)
 }
 
-#[cfg(test)]
 fn config_security_descriptor(
     path: &std::path::Path,
     information: windows_sys::Win32::Security::OBJECT_SECURITY_INFORMATION,
@@ -425,7 +426,6 @@ fn config_security_descriptor(
     Ok(descriptor)
 }
 
-#[cfg(test)]
 fn config_security_sddl(
     descriptor: &mut [u8],
     information: windows_sys::Win32::Security::OBJECT_SECURITY_INFORMATION,

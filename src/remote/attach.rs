@@ -133,7 +133,7 @@ pub(crate) fn check_saved_ssh(target: &str, session: &str) -> io::Result<()> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     crate::session::validate_name(session)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    let ssh = RemoteSsh::new_noninteractive(target.to_owned(), session.to_owned());
+    let ssh = RemoteSsh::saved(target, session, false)?;
     find_installed_remote_herdr(&ssh).map(|_| ())
 }
 
@@ -186,16 +186,7 @@ impl SavedSshSetup {
     pub(crate) fn connect(target: &str) -> io::Result<Self> {
         super::validate_remote_target(target)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        let manage = crate::config::Config::load()
-            .config
-            .remote
-            .manage_ssh_config;
-        let ssh = RemoteSsh::new(
-            target.to_owned(),
-            manage,
-            crate::session::DEFAULT_SESSION_NAME.to_owned(),
-            true,
-        );
+        let ssh = RemoteSsh::saved(target, crate::session::DEFAULT_SESSION_NAME, true)?;
         let detected = detect_remote_host(&ssh, None, false, false)?;
         let candidates = match detected.host {
             RemoteHostPlatform::Unix(platform) => {
@@ -716,6 +707,8 @@ struct RemoteProvisionResult {
 pub(super) struct ManagedSshOptions {
     config_path: PathBuf,
     control_path: Option<PathBuf>,
+    #[cfg(windows)]
+    proxy: Option<crate::platform::SavedSshProxy>,
     // Bridge workers may launch SSH after the helper that created this config
     // has gone away. The last options owner removes only the temporary config.
     _directory: Arc<ManagedSshConfigDirectory>,
@@ -757,6 +750,77 @@ pub(crate) struct SshAuthenticationCommand {
     _config: ManagedSshConfig,
 }
 
+pub(crate) fn authenticate_saved_ssh(target: &str) -> io::Result<bool> {
+    #[cfg(windows)]
+    if windows_saved_config(target, true)?.is_some() {
+        return Ok(true);
+    }
+    Ok(ssh_authentication_command(target)?
+        .command
+        .status()?
+        .success())
+}
+
+/// Only explicit add/reconnect may establish a master. All other callers
+/// either join the existing connection or keep their ordinary batch SSH.
+#[cfg(windows)]
+fn windows_saved_config(target: &str, login: bool) -> io::Result<Option<ManagedSshConfig>> {
+    let Some(program) = crate::platform::SavedSshProxy::selected_program() else {
+        return Ok(None);
+    };
+    if !crate::config::Config::load()
+        .config
+        .remote
+        .manage_ssh_config
+    {
+        return Ok(None);
+    }
+    let mut config = write_managed_ssh_config(target)?;
+    let options = &mut config.options;
+    let proxy = crate::platform::SavedSshProxy::new(program, target, &options._directory.0)?;
+    let _login = login.then(|| proxy.lock_login()).transpose()?;
+    let mut check = proxy.command(&options.config_path);
+    apply_noninteractive_ssh_options(&mut check);
+    let child = check
+        .args(["-o", "ControlMaster=no", "-O", "check", target])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if !wait_with_output_timeout(child, NONINTERACTIVE_SSH_COMMAND_TIMEOUT)?
+        .status
+        .success()
+    {
+        if !login {
+            return Ok(None);
+        }
+        // No session command here: otherwise ControlPersist would try to
+        // attach an ordinary passenger before the first proxy can run.
+        let status = proxy
+            .command(&options.config_path)
+            .args([
+                "-o",
+                "ControlMaster=auto",
+                "-o",
+                "ControlPersist=600",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "NumberOfPasswordPrompts=1",
+                "-o",
+                "ConnectTimeout=10",
+                "-NT",
+                target,
+            ])
+            .status()?;
+        if !status.success() {
+            return Err(io::Error::other(format!("SSH login failed: {status}")));
+        }
+    }
+    options.proxy = Some(proxy);
+    Ok(Some(config))
+}
+
 pub(crate) fn ssh_authentication_command(target: &str) -> io::Result<SshAuthenticationCommand> {
     if target.is_empty() || target.starts_with('-') || target.chars().any(char::is_control) {
         return Err(io::Error::new(
@@ -767,7 +831,7 @@ pub(crate) fn ssh_authentication_command(target: &str) -> io::Result<SshAuthenti
     if !crate::platform::remote_ssh_config_paths().multiplexing {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "interactive SSH recovery requires Unix OpenSSH multiplexing; authenticate outside Herdr on this platform",
+            "SSH recovery requires managed connection sharing. On Windows, put Git for Windows' usr/bin first on PATH for both Herdr and this terminal and enable remote.manage_ssh_config.",
         ));
     }
     if !crate::config::Config::load()
@@ -817,6 +881,35 @@ pub(super) struct RemoteSsh {
 }
 
 impl RemoteSsh {
+    pub(super) fn saved(target: &str, session: &str, setup: bool) -> io::Result<Self> {
+        #[cfg(windows)]
+        if let Some(config) = windows_saved_config(target, setup)? {
+            return Ok(Self {
+                target: target.to_owned(),
+                session_name: session.to_owned(),
+                managed_config: Some(config),
+                noninteractive: !setup,
+                interactive_progress: setup,
+            });
+        }
+        if !setup {
+            return Ok(Self::new_noninteractive(
+                target.to_owned(),
+                session.to_owned(),
+            ));
+        }
+        let manage = crate::config::Config::load()
+            .config
+            .remote
+            .manage_ssh_config;
+        Ok(Self::new(
+            target.to_owned(),
+            manage,
+            session.to_owned(),
+            true,
+        ))
+    }
+
     fn new(
         target: String,
         manage_ssh_config: bool,
@@ -872,17 +965,8 @@ impl RemoteSsh {
     }
 
     fn command(&self) -> Command {
-        let mut command = self.base_command();
-        if self.noninteractive {
-            apply_noninteractive_ssh_options(&mut command);
-        }
+        let mut command = ssh_command(self.options(), self.noninteractive);
         command.arg("-T").arg(&self.target);
-        command
-    }
-
-    fn base_command(&self) -> Command {
-        let mut command = Command::new("ssh");
-        apply_managed_ssh_options(&mut command, self.options());
         command
     }
 
@@ -1353,6 +1437,24 @@ fn output_with_forwarded_stderr(
     write_result?;
     output.stderr = stderr_result?;
     Ok(output)
+}
+
+fn ssh_command(options: Option<&ManagedSshOptions>, noninteractive: bool) -> Command {
+    #[cfg(windows)]
+    if let Some(options) = options {
+        if let Some(proxy) = &options.proxy {
+            let mut command = proxy.command(&options.config_path);
+            command.args(["-o", "ControlMaster=no", "-O", "proxy"]);
+            apply_noninteractive_ssh_options(&mut command);
+            return command;
+        }
+    }
+    let mut command = Command::new("ssh");
+    apply_managed_ssh_options(&mut command, options);
+    if noninteractive {
+        apply_noninteractive_ssh_options(&mut command);
+    }
+    command
 }
 
 fn apply_noninteractive_ssh_options(command: &mut Command) {
@@ -4197,6 +4299,8 @@ fn write_managed_ssh_config(target: &str) -> io::Result<ManagedSshConfig> {
         options: ManagedSshOptions {
             config_path: path,
             control_path,
+            #[cfg(windows)]
+            proxy: None,
             _directory: Arc::new(ManagedSshConfigDirectory(dir)),
         },
     })
@@ -4268,11 +4372,7 @@ fn bridge_connection(
     bridge_stop: &Arc<AtomicBool>,
 ) -> io::Result<()> {
     let upload_stop = Arc::new(BridgeUploadStop::new()?);
-    let mut command = Command::new("ssh");
-    apply_managed_ssh_options(&mut command, ssh_options);
-    if noninteractive {
-        apply_noninteractive_ssh_options(&mut command);
-    }
+    let mut command = ssh_command(ssh_options, noninteractive);
     command
         .arg("-T")
         .arg(target)

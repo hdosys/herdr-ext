@@ -194,8 +194,7 @@ fn reconnect(args: &[String]) -> std::io::Result<i32> {
         eprintln!("reconnect requires an interactive terminal; use herdr machine status for noninteractive checks");
         return Ok(2);
     }
-    let mut authentication = crate::remote::ssh_authentication_command(&profile.target)?;
-    if !authentication.command.status()?.success() {
+    if !crate::remote::authenticate_saved_ssh(&profile.target)? {
         eprintln!("SSH authentication failed; the saved machine was not changed.");
         return Ok(1);
     }
