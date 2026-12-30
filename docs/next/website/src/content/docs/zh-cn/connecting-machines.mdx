@@ -13,7 +13,9 @@ Herdr 会请求 SSH 压缩，以减少受限连接上的屏幕更新流量。这
 
 在 Linux 和 macOS 上，启用 `remote.manage_ssh_config=true` 后，添加机器、侧边栏和 API 操作共享已批准的 OpenSSH 连接。运行 `herdr machine status [<label-or-id>] [--json]` 可进行新的非交互式检查。**reachable** 表示远程 Herdr 当前可用，不代表每个 TUI 都已连接。在终端运行 `herdr machine reconnect <label-or-id>` 完成原生 SSH 认证并验证已保存的机器；该命令不会安装或更新 Herdr。已打开的客户端会在 30 秒内重试，无需重启。点击 **`! auth`**、**`! error`** 或失败后的重连状态，会显示包含最新错误及 CLI 命令的通知，不会打开认证弹窗。机器行其余部分仍用于展开或折叠。
 
-共享连接使用 `ControlPersist 600`，表示空闲 10 分钟，并不表示 MFA 有效期。活动连接可以继续保持，但企业策略、SSH 服务器或网络可能更早终止连接。Windows 本地恢复尚未支持。未受管理的 SSH 连接由你负责认证；单独运行 `ssh` 不会授予 Herdr 批准，除非它使用共享 ControlPath。主机密钥检查不会放宽；未知或已更改的主机密钥仍显示为 **Attention**。
+在 Windows 上，启用 `remote.manage_ssh_config=true` 后也可通过 Git for Windows 的 OpenSSH 共享连接。启动 CLI 和 UI 时都要将 Git for Windows 的 `usr\bin` 放在 `PATH` 首位，并使用相同的 SSH 主目录和 Herdr 配置及状态目录。请事先验证主机密钥，并在执行 `machine add` 或 `machine reconnect` 时在终端输入密码。Windows 自带的 OpenSSH 不支持这种共享方式。
+
+共享连接使用 `ControlPersist 600`，表示空闲 10 分钟，并不表示 MFA 有效期。活动连接可以继续保持，但企业策略、SSH 服务器或网络可能更早终止连接。未受管理的 SSH 连接由你负责认证。主机密钥检查不会放宽；未知或已更改的主机密钥仍显示为 **Attention**。
 
 ## 连接前的准备
 

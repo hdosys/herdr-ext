@@ -53,20 +53,25 @@ impl SavedSshEndpoint {
                 "SSH endpoint label must be at most {MAX_LABEL_BYTES} bytes and contain no control characters"
             ));
         }
-        if self.target.len() > MAX_TARGET_BYTES || self.target.chars().any(char::is_control) {
+        Self::validate_target(&self.target)?;
+        crate::session::validate_name(&self.session)?;
+        Ok(())
+    }
+
+    pub(crate) fn validate_target(target: &str) -> Result<(), String> {
+        if target.len() > MAX_TARGET_BYTES || target.chars().any(char::is_control) {
             return Err(format!(
                 "SSH target must be at most {MAX_TARGET_BYTES} bytes and contain no control characters"
             ));
         }
-        crate::remote::validate_remote_target(&self.target).map(|_| ())?;
-        let authority = self.target.strip_prefix("ssh://").unwrap_or(&self.target);
+        crate::remote::validate_remote_target(target)?;
+        let authority = target.strip_prefix("ssh://").unwrap_or(target);
         if authority
             .rsplit_once('@')
             .is_some_and(|(userinfo, _)| userinfo.contains(':'))
         {
             return Err("SSH target must not contain a password".into());
         }
-        crate::session::validate_name(&self.session)?;
         Ok(())
     }
 }

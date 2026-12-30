@@ -253,6 +253,8 @@ fn parse_add_args(args: &[String]) -> Result<AddArgs, String> {
         "usage: herdr machine add <ssh-target> [--label <label>] [--remote-session <name>]"
             .to_owned()
     })?;
+    // Interactive session discovery runs before a complete profile exists.
+    crate::client::endpoint::SavedSshEndpoint::validate_target(&target)?;
     Ok(AddArgs {
         target,
         label,
@@ -617,6 +619,16 @@ mod tests {
                 "{args:?}"
             );
         }
+    }
+
+    #[test]
+    fn add_rejects_embedded_ssh_passwords_before_session_discovery() {
+        let mut args = vec!["ssh://user:invalid@host".to_owned()];
+        assert!(parse_add_args(&args).is_err());
+        args.extend(["--remote-session".into(), "default".into()]);
+        assert!(parse_add_args(&args).is_err());
+        args[0] = "ssh://user@[::1]:2222".into();
+        assert!(parse_add_args(&args).is_ok());
     }
 
     #[test]

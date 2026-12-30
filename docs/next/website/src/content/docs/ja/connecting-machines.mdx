@@ -13,7 +13,9 @@ Herdr は、帯域が限られた接続で画面更新の通信量を減らす�
 
 Linux と macOS で `remote.manage_ssh_config=true` の場合、マシン追加、サイドバー、API 操作は承認済み OpenSSH 接続を共有します。`herdr machine status [<label-or-id>] [--json]` は認証を求めず、現在の接続状態を確認します。**reachable** はリモート Herdr が利用可能という意味で、各 TUI の接続状態ではありません。ターミナルで `herdr machine reconnect <label-or-id>` を実行すると、SSH 認証後に保存済みマシンを検証します。インストールや更新は行いません。開いているクライアントは 30 秒以内に再試行し、再起動は不要です。**`! auth`**、**`! error`**、失敗後の再接続ステータスをクリックすると、最新のエラーと CLI コマンドが通知に表示されます。認証ポップアップは開きません。マシン行の展開・折りたたみは変更されません。
 
-共有接続の `ControlPersist 600` はアイドル状態の 10 分を表すもので、MFA の有効期間ではありません。通信中の接続は維持されますが、企業ポリシー、SSH サーバー、ネットワークによってはそれより早く終了します。ローカル Windows の復旧はまだ対応していません。管理対象外の SSH 接続の認証は利用者の責任です。共有 ControlPath を使わずに `ssh` を実行するだけでは、Herdr の承認にはなりません。ホスト鍵の検証は緩和されず、未知または変更されたホスト鍵は引き続き **Attention** です。
+Windows でも、`remote.manage_ssh_config=true` の場合は Git for Windows の OpenSSH で接続を共有できます。CLI と UI の両方で `PATH` の先頭に Git for Windows の `usr\bin` を置き、同じ SSH ホームと Herdr の設定・状態ディレクトリを使用してください。事前にホスト鍵を確認し、`machine add` または `machine reconnect` の際にターミナルでパスワードを入力します。Windows 標準の OpenSSH はこの共有方式に対応していません。
+
+共有接続の `ControlPersist 600` はアイドル状態の 10 分を表すもので、MFA の有効期間ではありません。通信中の接続は維持されますが、企業ポリシー、SSH サーバー、ネットワークによってはそれより早く終了します。管理対象外の SSH 接続の認証は利用者の責任です。ホスト鍵の検証は緩和されず、未知または変更されたホスト鍵は引き続き **Attention** です。
 
 ## 接続前の確認
 
