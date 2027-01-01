@@ -21,8 +21,9 @@ jobs:
       identity: ${{ steps.select.outputs.identity }}
     steps:
       - name: Require the fork control branch
-        if: github.repository != 'hdosys/herdr-ext' || github.ref != 'refs/heads/master'
-        run: exit 1
+        shell: bash
+        run: |
+          [[ "$GITHUB_REPOSITORY" == hdosys/herdr-ext && "$GITHUB_REF" == refs/heads/master ]]
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
         with:
@@ -111,10 +112,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build musl-tools
-
-      - name: Install macOS build tools
-        if: runner.os == 'macOS'
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake ninja
 
       - name: Build the portable runtime
         working-directory: source
