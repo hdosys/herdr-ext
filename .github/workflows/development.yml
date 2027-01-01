@@ -1,0 +1,182 @@
+name: Build Herdr Extended development candidate
+run-name: Development ${{ inputs.source_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit at the tip of candidate/development
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Pin the published development tree and build identity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      identity: ${{ steps.select.outputs.identity }}
+    steps:
+      - name: Require the fork control branch
+        if: github.repository != 'hdosys/herdr-ext' || github.ref != 'refs/heads/master'
+        run: exit 1
+
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          path: control
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          path: source
+          ref: refs/heads/candidate/development
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the requested tip and select tools once
+        id: select
+        working-directory: control
+        env:
+          EXPECTED_SOURCE: ${{ inputs.source_sha }}
+        run: python3 -m scripts.development_candidate select
+
+  build:
+    name: Build and verify ${{ matrix.platform }}
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            target: x86_64-unknown-linux-musl
+            os: ubuntu-24.04
+            machine: x86-64
+          - platform: linux-aarch64
+            target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+            machine: ARM aarch64
+          - platform: macos-x86_64
+            target: x86_64-apple-darwin
+            os: macos-15-intel
+            machine: x86_64
+          - platform: macos-aarch64
+            target: aarch64-apple-darwin
+            os: macos-latest
+            machine: arm64
+          - platform: windows-x86_64
+            target: x86_64-pc-windows-msvc
+            os: windows-2022
+    env:
+      TARGET: ${{ matrix.target }}
+      HERDR_BUILD_COMMIT: ${{ fromJSON(needs.prepare.outputs.identity).source_sha }}
+      HERDR_BUILD_ID: ${{ fromJSON(needs.prepare.outputs.identity).build_id }}
+      HERDR_BUILD_FRESHNESS: ${{ fromJSON(needs.prepare.outputs.identity).build_freshness }}
+    steps:
+      - name: Reject partial reruns with an earlier build identity
+        if: fromJSON(needs.prepare.outputs.identity).workflow_run_attempt != github.run_attempt
+        shell: bash
+        run: |
+          echo 'Run all jobs together for a new development candidate.' >&2
+          exit 1
+
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          path: control
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          path: source
+          ref: ${{ env.HERDR_BUILD_COMMIT }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # v1
+        with:
+          toolchain: ${{ fromJSON(needs.prepare.outputs.identity).rust_version }}
+          targets: ${{ matrix.target }}
+
+      - uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943 # v1.0.2
+        with:
+          version: ${{ fromJSON(needs.prepare.outputs.identity).zig_version }}
+
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build musl-tools
+
+      - name: Install macOS build tools
+        if: runner.os == 'macOS'
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake ninja
+
+      - name: Build the portable runtime
+        working-directory: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$HERDR_BUILD_COMMIT" ]]
+          jobs="${NUMBER_OF_PROCESSORS:-$(getconf _NPROCESSORS_ONLN)}"
+          cargo build --locked --release --bin herdr --target "$TARGET" --jobs "$jobs"
+
+      - name: Verify machine and static Linux linkage
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          set -euo pipefail
+          exe="source/target/$TARGET/release/herdr"
+          machine="$(file -b "$exe")"
+          echo "$machine"
+          [[ "$machine" == *"$MACHINE"* ]]
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            headers="$(readelf -l -d "$exe")"
+            if grep -Eq 'INTERP|\(NEEDED\)' <<< "$headers"; then
+              echo 'Linux development binaries must be statically linked.' >&2
+              exit 1
+            fi
+          fi
+          mkdir artifact
+          cp "$exe" artifact/herdr
+
+      - name: Package the signed Microsoft ConPTY bundle with the Windows runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./source/scripts/package_windows_conpty.ps1 `
+            -HerdrExe "source/target/$env:TARGET/release/herdr.exe" `
+            -PackagePath "$env:RUNNER_TEMP/ConPTY.nupkg" `
+            -StageDir "$env:RUNNER_TEMP/portable" `
+            -OutputPath "$PWD/artifact/herdr.zip"
+
+      - name: Verify the native client and record payload provenance
+        working-directory: control
+        env:
+          IDENTITY: ${{ needs.prepare.outputs.identity }}
+          PLATFORM: ${{ matrix.platform }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -m scripts.development_candidate record
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        id: upload
+        with:
+          name: herdr-ext-development-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifact/${{ runner.os == 'Windows' && 'herdr.zip' || 'herdr' }}
+            artifact/DEVELOPMENT_CANDIDATE.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Record the immutable Actions archive
+        shell: bash
+        env:
+          URL: ${{ steps.upload.outputs.artifact-url }}
+          DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        run: |
+          printf '[%s](%s) · Actions ZIP SHA-256 `%s`\n' "$TARGET" "$URL" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"

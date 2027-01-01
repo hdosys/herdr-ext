@@ -21,7 +21,7 @@ Before editing, classify the change:
   `candidate/development`. Update the owning logical mailbox in `patches/delta/`
   only after the current user explicitly authorizes a patch update or release.
 - **Fork control plane:** edit repository branding, contributor and delta-workflow
-  automation, patch inventory tests, or the two workflows directly in this
+  automation, patch inventory tests, or the GitHub workflows directly in this
   repository.
 - **Frozen patch archive:** do not refresh or rename files in
   `patches/upstream/`; existing links must remain valid.
@@ -228,6 +228,55 @@ selected queue-structure audit, not ordinary publication acceptance. Keep backpo
 inventory in `patches/delta/README.md`, mark
 local candidates as unpublished, and retire a correction only after an authorized
 stable refresh proves equivalent behavior including necessary fork adaptations.
+
+### GitHub development builds
+
+For a portable development build, dispatch **Build Herdr Extended development
+candidate** from `master` with the full published `candidate/development` tip.
+No release version, installer, patch finalization or upstream checkout is involved.
+With GitHub CLI and workflow dispatch access:
+
+```bash
+repo=hdosys/herdr-ext
+sha=$(gh api "repos/$repo/branches/candidate%2Fdevelopment" --jq .commit.sha)
+gh workflow run development.yml --repo "$repo" --ref master -f source_sha="$sha"
+```
+
+The requested commit must still be the tip when selected. A moved branch, failed
+target or partial rerun is not a candidate. Use a fresh dispatch for a new tip;
+when rerunning an unchanged tip, rerun **all** jobs together. Only use a completed,
+successful `workflow_dispatch` run of `.github/workflows/development.yml` in this
+repository on `master`. Its `head_sha` identifies the **control** commit, not the
+development source. Review that revision and pin the run ID and attempt. Inspect
+the retained artifacts with an authenticated GitHub CLI on the fetch host:
+
+```bash
+gh api "repos/$repo/actions/runs/$run" --jq '{path,event,head_branch,head_sha,run_attempt,status,conclusion}'
+gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" --paginate \
+  --jq '.artifacts[] | {id,name,digest,expired,expires_at}'
+```
+
+Require exactly one unexpired `herdr-ext-development-<platform>-<run>-<attempt>`
+for the selected platform (`linux-x86_64`, `linux-aarch64`, `macos-x86_64`,
+`macos-aarch64` or `windows-x86_64`). Pin its numeric ID and `sha256:` digest.
+Download `GET /repos/hdosys/herdr-ext/actions/artifacts/<id>/zip` and verify
+the **outer ZIP** against that digest before extraction. Never pin a redirect URL.
+
+Inside, `DEVELOPMENT_CANDIDATE.json` (schema 1) must match `repository`, `workflow`,
+`workflow_sha`, `workflow_run_id`, `workflow_run_attempt`, `source_branch`,
+`source_sha`, `source_tree`, `platform` and Rust `target`. Compare the source SHA
+and tree with the selected fork commit, not just the artifact name. Pin `build_id`,
+`build_freshness`, `cli_version`, `base_version`, `protocol`, `endpoint_generation`
+and the payload hashes. Verify `filename` and `sha256` for the only other entry:
+`herdr` (set executable permission on Unix) or `herdr.zip` (keep the complete
+Windows portable layout). Verify `executable_sha256` for the runtime, including
+`herdr.exe` inside the Windows ZIP. Check `--version` and `status client --json`
+against the pin before use. A matching timestamp alone is insufficient.
+
+Retain verified bytes in the consumer's cache when needed beyond GitHub's retention
+period (requested: 90 days). Missing, expired or mismatched inputs require a new
+verified pin, not a floating download or fallback to a release. Keep authentication
+on the fetch host, outside build inputs and guest configuration.
 
 ### Fast cumulative Windows development installer
 

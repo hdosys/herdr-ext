@@ -92,6 +92,8 @@ The [changelog](https://github.com/hdosys/herdr-ext/blob/master/CHANGELOG.md) re
 
 ### Current development candidate
 
+For testing without an installer, use one successful [development workflow run](https://github.com/hdosys/herdr-ext/actions/workflows/development.yml) for all machines. It builds the published development commit directly: static Linux binaries (including for NixOS), macOS binaries and the Windows x64 portable ZIP. Sign in to GitHub and [verify the run, source and hashes](https://github.com/hdosys/herdr-ext/blob/master/CONTRIBUTING.md#github-development-builds) before use. These artifacts expire and report a local UTC version and build ID, not a release version.
+
 The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/c032e4b4c8c3a44e85bc86344a69bb26e29bf469) groups agents and live OpenCode tasks under their workspace by default. On each machine, projects with agents come first, separated by a blank line. The rest form a compact list under `No agents` when both groups are present. Idle agents count, even in folded worktrees. Drag projects within a group to reorder them.
 
 **Right-click a project or worktree on the active machine and choose `New agent · OpenCode`.** This works under `No agents` too. Check the target in the menu heading. Herdr opens a new tab there and starts your preferred `[agent]` once, even with automatic startup enabled. Existing terminals stay open. The action requires a matching server. To use the current free shell instead, press `Ctrl+B`, then `o`.

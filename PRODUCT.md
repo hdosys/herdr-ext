@@ -30,7 +30,12 @@ tests remain the detailed implementation truth.
   secondary exact provenance in technical metadata. Integrations can
   require the stable `herdr-ext ` prefix without changing the executable, command,
   state, or protocol identity.
-- Every Herdr Extended snapshot is a cross-platform release for Windows x86_64, Linux
+- Developers can use matching portable GitHub Actions builds of the published
+  development source on Windows x86_64 and Linux and macOS x86_64/arm64. The
+  static Linux executable also works without a system dynamic loader. These
+  expiring builds use the local UTC version format and exact build ID. They
+  require no setup or release and never enter the update feed.
+- Every published Herdr Extended snapshot is a cross-platform release for Windows x86_64, Linux
   amd64/arm64, and macOS amd64/arm64. Windows additionally ships the managed
   per-user setup and portable archive; Linux and macOS ship raw executables from
   the same retained candidate. Supported clients and remote endpoints therefore
@@ -548,7 +553,7 @@ from evidence of an actual fresh provision, which must be established separately
   is no waiting period or duplicate release asset. The GitHub release title,
   notes, and installer metadata visibly pair that CalVer with `Herdr
   v<upstream-version>`. Source/control hashes remain exact provenance.
-- Candidate builds and release promotion are separate manual operations. A build
+- Release candidate builds and promotion are separate manual operations. A release build
   requires the intended CalVer, uses the reviewed stable commit recorded in `BASE`,
   and retains its candidate artifacts for 14 days without publishing a release.
   Promotion requires that successful build's workflow run ID and publishes only its
