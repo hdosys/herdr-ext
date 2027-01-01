@@ -31,10 +31,11 @@ tests remain the detailed implementation truth.
   require the stable `herdr-ext ` prefix without changing the executable, command,
   state, or protocol identity.
 - Developers can use matching portable GitHub Actions builds of the published
-  development source on Windows x86_64 and Linux and macOS x86_64/arm64. The
-  static Linux executable also works without a system dynamic loader. These
-  expiring builds use the local UTC version format and exact build ID. They
-  require no setup or release and never enter the update feed.
+  development source on Windows x86_64 and Linux x86_64/arm64. Development
+  builds do not run or wait for macOS. The static Linux executable also works
+  without a system dynamic loader. These expiring builds use the local UTC
+  version format and exact build ID. They require no setup or release and
+  never enter the update feed.
 - Every published Herdr Extended snapshot is a cross-platform release for Windows x86_64, Linux
   amd64/arm64, and macOS amd64/arm64. Windows additionally ships the managed
   per-user setup and portable archive; Linux and macOS ship raw executables from

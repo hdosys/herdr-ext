@@ -242,32 +242,56 @@ sha=$(gh api "repos/$repo/branches/candidate%2Fdevelopment" --jq .commit.sha)
 gh workflow run development.yml --repo "$repo" --ref master -f source_sha="$sha"
 ```
 
-The requested commit must still be the tip when selected. A moved branch, failed
-target or partial rerun is not a candidate. Use a fresh dispatch for a new tip;
-when rerunning an unchanged tip, rerun **all** jobs together. Only use a completed,
-successful `workflow_dispatch` run of `.github/workflows/development.yml` in this
-repository on `master`. Its `head_sha` identifies the **control** commit, not the
-development source. Review that revision and pin the run ID and attempt. Inspect
-the retained artifacts with an authenticated GitHub CLI on the fetch host:
+The requested commit must still be the tip when preparation selects it. Use a
+fresh dispatch for a new tip. If rerunning an unchanged tip, rerun **all** jobs
+together. Never combine attempts. Pin the run ID and attempt number and inspect
+that exact attempt with an authenticated GitHub CLI on the fetch host:
 
 ```bash
-gh api "repos/$repo/actions/runs/$run" --jq '{path,event,head_branch,head_sha,run_attempt,status,conclusion}'
+base="repos/$repo/actions/runs/$run/attempts/$attempt"
+gh api "$base" --jq '{id,repository:.repository.full_name,path,event,head_branch,head_sha,run_attempt,status,conclusion}'
+gh api "$base/jobs?per_page=100" --paginate \
+  --jq '.jobs[] | {name,run_id,run_attempt,head_sha,status,conclusion}'
 gh api "repos/$repo/actions/runs/$run/artifacts?per_page=100" --paginate \
-  --jq '.artifacts[] | {id,name,digest,expired,expires_at}'
+  --jq '.artifacts[] | {id,name,digest,expired,expires_at,workflow_run}'
 ```
 
-Require exactly one unexpired `herdr-ext-development-<platform>-<run>-<attempt>`
-for the selected platform (`linux-x86_64`, `linux-aarch64`, `macos-x86_64`,
-`macos-aarch64` or `windows-x86_64`). Pin its numeric ID and `sha256:` digest.
+Require a `workflow_dispatch` of `.github/workflows/development.yml` on `master`
+in `hdosys/herdr-ext`. Review and pin `head_sha`: it identifies the **control**
+commit, not the development source. Require exactly one of each job below, all
+`completed` with conclusion `success`, matching the selected `run_id`,
+`run_attempt` and `head_sha`, even if using only one platform:
+
+| Required job | Platform | Rust target |
+| --- | --- | --- |
+| `Pin the published development tree and build identity` | All | |
+| `Build and verify windows-x86_64` | `windows-x86_64` | `x86_64-pc-windows-msvc` |
+| `Build and verify linux-x86_64` | `linux-x86_64` | `x86_64-unknown-linux-musl` |
+| `Build and verify linux-aarch64` | `linux-aarch64` | `aarch64-unknown-linux-musl` |
+
+Reject missing, duplicate, unexpected or mismatched jobs and partial reruns.
+The current workflow must finish successfully. Older attempts can also contain
+`Build and verify macos-x86_64` and `Build and verify macos-aarch64`. If only
+these jobs keep the attempt running or account for a failed or cancelled run,
+use the four successful jobs above without waiting for or rerunning macOS.
+No other exception applies. Release builds and promotion still require macOS.
+
+For each platform in use require exactly one unexpired
+`herdr-ext-development-<platform>-<run>-<attempt>` from the pinned run and
+control commit. Pin its numeric ID and `sha256:` digest.
 Download `GET /repos/hdosys/herdr-ext/actions/artifacts/<id>/zip` and verify
 the **outer ZIP** against that digest before extraction. Never pin a redirect URL.
 
-Inside, `DEVELOPMENT_CANDIDATE.json` (schema 1) must match `repository`, `workflow`,
+Inside, `DEVELOPMENT_CANDIDATE.json` (`schema_version: 1`) must match `repository`, `workflow`,
 `workflow_sha`, `workflow_run_id`, `workflow_run_attempt`, `source_branch`,
-`source_sha`, `source_tree`, `platform` and Rust `target`. Compare the source SHA
-and tree with the selected fork commit, not just the artifact name. Pin `build_id`,
-`build_freshness`, `cli_version`, `base_version`, `protocol`, `endpoint_generation`
-and the payload hashes. Verify `filename` and `sha256` for the only other entry:
+`source_sha`, `source_tree`, `platform` and Rust `target`. Compare the SHA and
+tree with the selected `candidate/development` commit, not a later branch tip.
+Check `upstream_sha` against the control commit's `patches/delta/BASE` and
+`build_id` against `scripts.preview.candidate_build_id` for that base, control
+commit, run and attempt. Require the same provenance, `build_id`,
+`build_freshness`, `cli_version`, `base_version`, `protocol`, `endpoint_generation`,
+`rust_version` and `zig_version` across platforms. Pin those values and the
+per-platform hashes. Verify `filename` and `sha256` for the only other entry:
 `herdr` (set executable permission on Unix) or `herdr.zip` (keep the complete
 Windows portable layout). Verify `executable_sha256` for the runtime, including
 `herdr.exe` inside the Windows ZIP. Check `--version` and `status client --json`

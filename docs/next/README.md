@@ -92,7 +92,7 @@ The [changelog](https://github.com/hdosys/herdr-ext/blob/master/CHANGELOG.md) re
 
 ### Current development candidate
 
-For testing without an installer, use one successful [development workflow run](https://github.com/hdosys/herdr-ext/actions/workflows/development.yml) for all machines. It builds the published development commit directly: static Linux binaries (including for NixOS), macOS binaries and the Windows x64 portable ZIP. Sign in to GitHub and [verify the run, source and hashes](https://github.com/hdosys/herdr-ext/blob/master/CONTRIBUTING.md#github-development-builds) before use. These artifacts expire and report a local UTC version and build ID, not a release version.
+For testing without an installer, get the Windows x64 portable ZIP or a static Linux binary (x86_64 or arm64, including for NixOS) from the [development workflow](https://github.com/hdosys/herdr-ext/actions/workflows/development.yml). Use the same attempt for all machines. Sign in to GitHub and [verify the required jobs, source and hashes](https://github.com/hdosys/herdr-ext/blob/master/CONTRIBUTING.md#github-development-builds) before use. Development builds skip macOS, and macOS results do not block older attempts. These artifacts expire and report a local UTC version and build ID, not a release version.
 
 The [unpublished development build](https://github.com/hdosys/herdr-ext/commit/c032e4b4c8c3a44e85bc86344a69bb26e29bf469) groups agents and live OpenCode tasks under their workspace by default. On each machine, projects with agents come first, separated by a blank line. The rest form a compact list under `No agents` when both groups are present. Idle agents count, even in folded worktrees. Drag projects within a group to reorder them.
 

@@ -70,11 +70,15 @@ behavior; code and tests remain the detailed implementation truth.
 - `.github/workflows/development.yml` builds the fork's published development
   tip on manual dispatch from `master`. The control commit selects the exact
   requested source commit and tree, requires recorded `BASE` as an ancestor,
-  and resolves source-compatible tools once. Native jobs check out that SHA,
+  and resolves source-compatible tools once. Only Windows x86_64 and Linux
+  x86_64/aarch64 are scheduled. Preparation and all three native jobs must
+  succeed in one attempt. Consumers check the [exact jobs](CONTRIBUTING.md#github-development-builds)
+  rather than waiting for macOS or relying on the aggregate result of an older
+  workflow. Native jobs check out the selected source SHA,
   verify the non-release CLI and client status, check static Linux linkage or
   use the source's Windows portable packager, and reject tracked source drift.
   `scripts/development_candidate.py` owns per-target metadata. One UTC freshness
-  label and the existing control/run/attempt build ID bind a complete run.
+  label and the existing control/run/attempt build ID bind the matching payloads.
   Attempt-specific Actions archives have independent archive and payload digests.
   They are expiring development inputs, not promotion inputs or updater state.
 - Upstream owns general Herdr behavior. Fork-specific implementation must reuse

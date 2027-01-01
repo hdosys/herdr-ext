@@ -62,14 +62,6 @@ jobs:
             target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
             machine: ARM aarch64
-          - platform: macos-x86_64
-            target: x86_64-apple-darwin
-            os: macos-15-intel
-            machine: x86_64
-          - platform: macos-aarch64
-            target: aarch64-apple-darwin
-            os: macos-latest
-            machine: arm64
           - platform: windows-x86_64
             target: x86_64-pc-windows-msvc
             os: windows-2022
@@ -123,7 +115,7 @@ jobs:
           cargo build --locked --release --bin herdr --target "$TARGET" --jobs "$jobs"
 
       - name: Verify machine and static Linux linkage
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         shell: bash
         env:
           MACHINE: ${{ matrix.machine }}
@@ -133,12 +125,10 @@ jobs:
           machine="$(file -b "$exe")"
           echo "$machine"
           [[ "$machine" == *"$MACHINE"* ]]
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            headers="$(readelf -l -d "$exe")"
-            if grep -Eq 'INTERP|\(NEEDED\)' <<< "$headers"; then
-              echo 'Linux development binaries must be statically linked.' >&2
-              exit 1
-            fi
+          headers="$(readelf -l -d "$exe")"
+          if grep -Eq 'INTERP|\(NEEDED\)' <<< "$headers"; then
+            echo 'Linux development binaries must be statically linked.' >&2
+            exit 1
           fi
           mkdir artifact
           cp "$exe" artifact/herdr
