@@ -95,7 +95,7 @@ impl DecscusrTracker {
 #[derive(Debug, Default)]
 pub(crate) struct CursorPositionSettleState {
     settled: Option<TerminalCursorState>,
-    keyboard_echo_until: Option<Instant>,
+    keyboard_echo: Option<(u16, Instant)>,
     candidate: Option<TerminalCursorState>,
     pending_since: Option<Instant>,
     candidate_since: Option<Instant>,
@@ -111,9 +111,12 @@ pub(crate) struct CursorPositionSettleState {
 impl CursorPositionSettleState {
     #[cfg(any(windows, test))]
     pub(super) fn note_keyboard_input(&mut self, now: Instant) {
-        // Several keys may be admitted before their separate echoes arrive.
-        // Only input extends the window, never output or a presentation read.
-        self.keyboard_echo_until = Some(now + CURSOR_POSITION_MAX_HOLD);
+        // Anchor echoes to the visible caret, including a hold that expired
+        // without another write. A hidden ConPTY move must not rebase it.
+        let current = self.candidate.or(self.settled);
+        if let Some(caret) = self.reported_cursor(current, now).filter(|c| c.visible) {
+            self.keyboard_echo = Some((caret.y, now + CURSOR_POSITION_MAX_HOLD));
+        }
     }
 
     pub(crate) fn observe(&mut self, current: Option<TerminalCursorState>, now: Instant) {
@@ -135,11 +138,14 @@ impl CursorPositionSettleState {
             }
             // Preserve an eligible caret before a later redraw moves it away.
             if expired {
+                if !candidate.visible {
+                    self.keyboard_echo = None;
+                }
                 self.settle(Some(candidate));
             }
         }
         let Some(current) = current else {
-            self.settle(None);
+            *self = Self::default();
             return;
         };
         if !current.visible {
@@ -175,19 +181,21 @@ impl CursorPositionSettleState {
             return;
         }
 
-        // A word edit can move many columns in one write. Publish the actual
-        // caret with the edit, not a second frame at the jump deadline. A
-        // ConPTY repair on another row still needs the normal hold below.
-        if current.y == settled.y && self.keyboard_echo_until.is_some_and(|until| now < until) {
+        // Several echoes can arrive separately. Follow the actual edit even
+        // after a split hide/show, but hold a different row as a redraw jump
+        // even if ConPTY already moved there while the cursor was hidden.
+        let echo = self.keyboard_echo.filter(|&(_, until)| now < until);
+        if echo.is_some_and(|(row, _)| current.y == row) {
             self.settle(Some(current));
             return;
         }
 
+        let jump = || echo.is_some() || is_jump(settled, current);
         let Some(candidate) = self.candidate else {
             self.candidate = Some(current);
             self.pending_since = Some(now);
             self.candidate_since = Some(now);
-            self.candidate_jump = is_jump(settled, current);
+            self.candidate_jump = jump();
             return;
         };
 
@@ -197,7 +205,7 @@ impl CursorPositionSettleState {
         } else {
             if !same_cursor_position(candidate, current) {
                 self.candidate_since = Some(now);
-                self.candidate_jump = is_jump(settled, current);
+                self.candidate_jump = jump();
             }
             self.candidate = Some(current);
         }
@@ -263,7 +271,7 @@ impl CursorPositionSettleState {
     fn settle(&mut self, cursor: Option<TerminalCursorState>) {
         *self = Self {
             settled: cursor,
-            keyboard_echo_until: self.keyboard_echo_until,
+            keyboard_echo: self.keyboard_echo,
             ..Self::default()
         };
     }
@@ -383,6 +391,59 @@ mod tests {
         let later = now + CURSOR_POSITION_MAX_HOLD;
         settle.observe(initial, later);
         assert_eq!(settle.reported_cursor(initial, later), next);
+    }
+
+    #[test]
+    fn cursor_settle_keyboard_echo_never_follows_a_hidden_repair_to_another_row() {
+        let now = Instant::now();
+        let mut settle = CursorPositionSettleState::default();
+        let caret = Some(cursor(20, 5, true, 0));
+        let hidden = Some(cursor(0, 3, false, 0));
+        let repair = Some(cursor(0, 3, true, 0));
+        let edited = Some(cursor(8, 5, true, 0));
+        settle.observe(caret, now);
+        settle.note_keyboard_input(now);
+        settle.observe(Some(cursor(20, 5, false, 0)), now);
+        settle.observe(hidden, now);
+        settle.note_keyboard_input(now); // Another key while the redraw is hidden.
+        let reveal = now + Duration::from_millis(4);
+        settle.observe(repair, reveal);
+        assert_eq!(settle.reported_cursor(repair, reveal), hidden);
+        let restore = reveal + CURSOR_POSITION_SETTLE;
+        assert_eq!(settle.reported_cursor(repair, restore), hidden);
+        settle.observe(edited, restore);
+        assert_eq!(settle.reported_cursor(edited, restore), edited);
+        assert_eq!(settle.render_delay(), None);
+    }
+
+    #[test]
+    fn cursor_settle_keyboard_echo_uses_the_caret_visible_at_input_time() {
+        let now = Instant::now();
+        let mut settle = CursorPositionSettleState::default();
+        let caret = Some(cursor(12, 4, true, 0));
+        let hidden = Some(cursor(12, 4, false, 0));
+        settle.observe(Some(cursor(0, 0, true, 0)), now);
+        settle.observe(caret, now);
+        let key = now + CURSOR_POSITION_MAX_HOLD;
+        settle.note_keyboard_input(key);
+        let edited = Some(cursor(7, 4, true, 0));
+        settle.observe(Some(cursor(7, 4, false, 0)), key);
+        settle.observe(edited, key);
+        assert_eq!(settle.reported_cursor(edited, key), edited);
+
+        settle.observe(caret, key);
+        settle.observe(hidden, key);
+        let later = key + CURSOR_POSITION_MAX_HOLD;
+        // A key just before expiry must not extend a stationary hide's grace.
+        settle.note_keyboard_input(later - Duration::from_millis(1));
+        assert_eq!(settle.reported_cursor(hidden, later), hidden);
+        settle.note_keyboard_input(later);
+        settle.observe(caret, later);
+        assert_eq!(settle.reported_cursor(caret, later), hidden);
+        assert_eq!(
+            settle.reported_cursor(caret, later + CURSOR_POSITION_SETTLE),
+            caret
+        );
     }
 
     #[test]
