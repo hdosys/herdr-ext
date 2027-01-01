@@ -3948,6 +3948,48 @@ async fn client_shell_mouse_motion_delivers_without_render_when_foreground() {
 }
 
 #[tokio::test]
+#[cfg(windows)]
+async fn cursor_settle_word_deletion_reaches_the_first_retained_frame() {
+    let mut server = test_headless_server();
+    let mut input = install_focused_test_runtime(&mut server, b"");
+    let pane = server.app.state.workspaces[0].tabs[0].root_pane;
+    let (_control, render) = connect_matching_test_shell(&mut server, 1);
+    write_shared_test_pane(&mut server, pane, b"edit> alpha beta");
+    server.render_and_stream();
+    let before = recv_pane_surface(&render, "prompt");
+    let old = before.frame.cursor.unwrap();
+    assert!(old.visible);
+    let pane_id = server.app.public_pane_id(0, pane).unwrap();
+    server.handle_server_event(ServerEvent::ClientShellPaneInput {
+        client_id: 1,
+        pane_id,
+        events: vec![client_page_key(
+            protocol::ClientKeyCode::Char('w'),
+            crossterm::event::KeyModifiers::CONTROL,
+            protocol::ClientKeyKind::Press,
+        )],
+    });
+    assert_eq!(input.try_recv().unwrap(), Bytes::from_static(b"\x17"));
+    write_shared_test_pane(&mut server, pane, b"\x1b[?2026h\x1b[4D\x1b[K");
+    write_shared_test_pane(&mut server, pane, b"\x1b[?2026l");
+    assert!(server.render_retained_pane_surface_and_stream(&HashSet::from([pane])));
+    let patch = recv_pane_surface_patch(&render, "word deletion");
+    let cursor = patch.cursor.unwrap();
+    assert_eq!(
+        (cursor.x, cursor.y, cursor.visible),
+        (old.x - 4, old.y, true)
+    );
+    let frame = &server.clients[&1]
+        .render_state
+        .last_pane_surface()
+        .unwrap()
+        .frame;
+    let text = frame_text(frame);
+    assert!(text.contains("edit> alpha") && !text.contains("beta"));
+    shutdown_test_runtimes(&mut server);
+}
+
+#[tokio::test]
 async fn client_shell_split_echo_bypasses_cadence_with_bounded_visible_burst() {
     let mut server = test_headless_server();
     let mut input_rx = install_focused_test_runtime(&mut server, b"PS> old");

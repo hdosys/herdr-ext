@@ -532,6 +532,18 @@ impl TerminalRuntime {
         Ok(())
     }
 
+    pub(crate) fn try_send_keyboard_bytes(
+        &self,
+        bytes: Bytes,
+    ) -> Result<(), mpsc::error::TrySendError<Bytes>> {
+        if bytes.is_empty() {
+            return self.try_send_bytes(bytes);
+        }
+        self.0.try_send_keyboard_bytes(bytes)?;
+        self.received_input();
+        Ok(())
+    }
+
     pub(crate) fn validate_input_submission(&self, bytes: &[u8]) -> std::io::Result<()> {
         self.0.validate_input_submission(bytes)
     }

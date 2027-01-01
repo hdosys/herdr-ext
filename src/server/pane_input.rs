@@ -195,7 +195,7 @@ pub(super) fn apply_terminal_attach_input(
             .map_err(|err| format!("terminal attach paste failed: {err}"))
     } else {
         runtime
-            .try_send_bytes(Bytes::from(data))
+            .try_send_keyboard_bytes(Bytes::from(data))
             .map_err(|err| format!("terminal attach input failed: {err}"))
     }
 }
@@ -326,16 +326,20 @@ pub(super) fn apply_client_terminal_input_events(
                 runtime.scroll_reset();
                 let bytes = runtime.encode_terminal_key(key);
                 if !bytes.is_empty() {
-                    runtime
-                        .try_send_bytes(Bytes::from(bytes))
-                        .map_err(|err| format!("targeted pane key input failed: {err}"))?;
-                    *keyboard_forwarded |= key_event.kind != KeyEventKind::Release;
+                    let pressed = key_event.kind != KeyEventKind::Release;
+                    if pressed {
+                        runtime.try_send_keyboard_bytes(Bytes::from(bytes))
+                    } else {
+                        runtime.try_send_bytes(Bytes::from(bytes))
+                    }
+                    .map_err(|err| format!("targeted pane key input failed: {err}"))?;
+                    *keyboard_forwarded |= pressed;
                 }
             }
             crate::raw_input::RawInputEvent::Text(text) => {
                 runtime.scroll_reset();
                 runtime
-                    .try_send_bytes(Bytes::copy_from_slice(text.as_str().as_bytes()))
+                    .try_send_keyboard_bytes(Bytes::copy_from_slice(text.as_str().as_bytes()))
                     .map_err(|err| format!("targeted pane text input failed: {err}"))?;
                 *keyboard_forwarded |= !text.as_str().is_empty();
             }

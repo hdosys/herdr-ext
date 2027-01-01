@@ -3713,6 +3713,27 @@ impl PaneRuntime {
         self.io.try_send_bytes(bytes)
     }
 
+    pub(crate) fn try_send_keyboard_bytes(
+        &self,
+        bytes: Bytes,
+    ) -> Result<(), mpsc::error::TrySendError<Bytes>> {
+        // Serialize only nonblocking queue admission with the PTY reader. Even
+        // an immediate echo must observe the key, and a rejected key must not
+        // change how a later redraw is presented.
+        #[cfg(windows)]
+        let mut core = self
+            .terminal
+            .ghostty
+            .core
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.io.try_send_bytes(bytes)?;
+        #[cfg(windows)]
+        core.cursor_settle_state
+            .note_keyboard_input(std::time::Instant::now());
+        Ok(())
+    }
+
     /// Preflight a complete API command without changing input queue semantics.
     pub(crate) fn validate_input_submission(&self, bytes: &[u8]) -> std::io::Result<()> {
         match &self.io {

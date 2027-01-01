@@ -95,6 +95,7 @@ impl DecscusrTracker {
 #[derive(Debug, Default)]
 pub(crate) struct CursorPositionSettleState {
     settled: Option<TerminalCursorState>,
+    keyboard_echo_until: Option<Instant>,
     candidate: Option<TerminalCursorState>,
     pending_since: Option<Instant>,
     candidate_since: Option<Instant>,
@@ -108,6 +109,13 @@ pub(crate) struct CursorPositionSettleState {
 }
 
 impl CursorPositionSettleState {
+    #[cfg(any(windows, test))]
+    pub(super) fn note_keyboard_input(&mut self, now: Instant) {
+        // Several keys may be admitted before their separate echoes arrive.
+        // Only input extends the window, never output or a presentation read.
+        self.keyboard_echo_until = Some(now + CURSOR_POSITION_MAX_HOLD);
+    }
+
     pub(crate) fn observe(&mut self, current: Option<TerminalCursorState>, now: Instant) {
         // A return to the caret's position or row ends the redraw hold, even
         // when typing advanced its column. Otherwise the accumulated typing
@@ -163,6 +171,14 @@ impl CursorPositionSettleState {
             return;
         };
         if same_cursor_position(settled, current) && settled.visible {
+            self.settle(Some(current));
+            return;
+        }
+
+        // A word edit can move many columns in one write. Publish the actual
+        // caret with the edit, not a second frame at the jump deadline. A
+        // ConPTY repair on another row still needs the normal hold below.
+        if current.y == settled.y && self.keyboard_echo_until.is_some_and(|until| now < until) {
             self.settle(Some(current));
             return;
         }
@@ -247,6 +263,7 @@ impl CursorPositionSettleState {
     fn settle(&mut self, cursor: Option<TerminalCursorState>) {
         *self = Self {
             settled: cursor,
+            keyboard_echo_until: self.keyboard_echo_until,
             ..Self::default()
         };
     }
@@ -340,6 +357,32 @@ mod tests {
             shape,
             color: None,
         }
+    }
+
+    #[test]
+    fn cursor_settle_keyboard_echo_follows_the_edit_but_not_redraw_parks() {
+        let now = Instant::now();
+        let mut settle = CursorPositionSettleState::default();
+        let initial = Some(cursor(20, 5, true, 0));
+        let edited = Some(cursor(8, 5, true, 6));
+        let repair = Some(cursor(0, 3, true, 0));
+        settle.observe(initial, now);
+        settle.note_keyboard_input(now);
+        settle.observe(initial, now); // A mode-only write isn't the echo.
+        settle.observe(edited, now);
+        assert_eq!(settle.reported_cursor(edited, now), edited);
+        assert_eq!(settle.render_delay(), None);
+
+        let next = Some(cursor(9, 5, true, 0));
+        let split = now + Duration::from_millis(10);
+        settle.observe(next, split);
+        assert_eq!(settle.reported_cursor(next, split), next);
+        settle.observe(repair, split);
+        assert_eq!(settle.reported_cursor(repair, split), next);
+        settle.observe(next, split);
+        let later = now + CURSOR_POSITION_MAX_HOLD;
+        settle.observe(initial, later);
+        assert_eq!(settle.reported_cursor(initial, later), next);
     }
 
     #[test]
