@@ -194,6 +194,11 @@ tests remain the detailed implementation truth.
 ## Interaction and Status
 
 - Keyboard-first terminal operation remains complete end to end.
+- In the development candidate, a Windows server keeps the cursor in step with
+  same-line edits such as deleting a word. It uses the position reported by the
+  terminal, not a prediction from the key, and still filters temporary jumps to
+  other lines during a redraw. For a remote Windows pane, the server on that
+  machine needs the fix; updating only the client is not enough.
 - Script-generated status labels accept any number of OSC 8 HTTP(S) links
   around individual text sections within one command-produced tab-row status line.
   A single invocation can provide multiple independently clickable labels and plain

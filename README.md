@@ -121,8 +121,9 @@ For nested tasks, use the matching Herdr server, run `herdr integration install 
 layout = "classic"
 ```
 
-These upstream fixes are in [development](https://github.com/hdosys/herdr-ext/commit/cd4537121ecee94010ea9dae292a16777d34c1ef), not in a published Herdr Extended release:
+These fixes are in [development](https://github.com/hdosys/herdr-ext/commit/d9b6255c7b4e7c816eb37f462f89497ce41cd9c0), not in a published Herdr Extended release:
 
+- On a Windows server, the [cursor follows same-line edits](https://github.com/herdrdev/herdr/issues/4884) such as deleting a word without a separate delay. Herdr still filters [temporary jumps to other lines](https://github.com/herdrdev/herdr/issues/4303) during redraws. For a remote pane, update the Windows server, not just the client.
 - [Slow clients](https://github.com/herdrdev/herdr/issues/5471) keep only the latest pending screen state. If reliable messages exceed the per-client limit, the server disconnects that client.
 - [Busy servers](https://github.com/herdrdev/herdr/issues/4721) have up to 60 seconds to send the first snapshot. Established connections keep their usual health checks.
 - [Windows SSH](https://github.com/herdrdev/herdr/issues/3701) uses larger private pipe buffers so bursts of terminal output are less likely to delay typing.
